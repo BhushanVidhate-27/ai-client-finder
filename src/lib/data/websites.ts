@@ -345,7 +345,12 @@ export function updateWebsiteVersionResult(
       values.push(to);
     }
     if (sets.length === 0) {
-      return parseStored(row as StoredRow);
+      if (patch.metadata && Object.keys(patch.metadata).length > 0) {
+        mergeMetadata(parseStored(row).metadata, patch.metadata, db, versionId);
+        db.prepare("UPDATE website_versions SET updated_at = ? WHERE id = ?").run(new Date().toISOString(), versionId);
+        return parseStored(db.prepare("SELECT * FROM website_versions WHERE id = ?").get(versionId)!);
+      }
+      return parseStored(row);
     }
 
     const now = new Date().toISOString();
