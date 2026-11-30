@@ -230,6 +230,8 @@ export async function qualifyLeads(
   leads: Lead[],
   options?: QualifyLeadsOptions,
 ): Promise<QualifiedLead[]> {
+  if (leads.length === 0) return [];
+
   const assessments =
     options?.websiteAssessments ?? (await classifyLeads(leads));
 
@@ -264,12 +266,18 @@ export async function qualifyLeads(
     }
 
     const results = new Map<string, LeadQualification>();
+    const duplicateIds = new Set<string>();
+    const seenIds = new Set<string>();
     for (const item of (parsed as { qualifications: ModelQualification[] }).qualifications) {
       if (item && typeof item === "object" && typeof item.placeId === "string") {
+        if (seenIds.has(item.placeId)) duplicateIds.add(item.placeId);
+        seenIds.add(item.placeId);
         const qualification = parseQualification(item);
         if (qualification) results.set(item.placeId, qualification);
       }
     }
+
+    for (const id of duplicateIds) results.delete(id);
 
     return leads.map((lead) =>
       attach(
