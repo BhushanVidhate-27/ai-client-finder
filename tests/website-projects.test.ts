@@ -179,6 +179,14 @@ async function runDemoFlow(leadId: string) {
 }
 
 describe("Website project persistence (Step 12)", () => {
+  it("exclusive generation rejects another active version and allows retry after stop", () => {
+    const leadId = seedLead("exclusive", "Acme");
+    const first = createWebsiteProjectVersion(leadId, { exclusive: true });
+    expect(() => createWebsiteProjectVersion(leadId, { exclusive: true })).toThrow("already in progress");
+    expect(countWebsiteVersions(leadId)).toBe(1);
+    markWebsiteVersionStopped(first.projectId);
+    expect(createWebsiteProjectVersion(leadId, { exclusive: true }).version).toBe(2);
+  });
   it("1. ensureWebsiteProject creates exactly one project per lead (keyed by lead id)", () => {
     const leadId = seedLead("p1", "Acme Plumbing");
     expect(getWebsiteProjectRecordByLeadId(leadId)).toBeNull();
