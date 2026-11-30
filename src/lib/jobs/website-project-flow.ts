@@ -130,7 +130,7 @@ export async function runWebsiteProjectGeneration(
     metadata: { projectId: project.projectId },
   });
 
-  const version = createWebsiteProjectVersion(leadId);
+  const version = createWebsiteProjectVersion(leadId, { exclusive: true });
   const workspaceId = version.workspaceId!;
   logActivity({
     action: "website.version_draft_created",
