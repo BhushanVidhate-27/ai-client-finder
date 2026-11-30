@@ -191,12 +191,17 @@ function mountWorkspaceId(projectId: string, version: number): string {
  * unique index plus a retry loop makes concurrent version creation safe: a
  * racing insert is re-detected and the version number is recomputed.
  */
-export function createWebsiteProjectVersion(leadId: string): WebsiteVersionRow {
+export function createWebsiteProjectVersion(leadId: string, options: { exclusive?: boolean } = {}): WebsiteVersionRow {
   for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
       return withTransaction(() => {
         const db = getDb();
         const project = ensureWebsiteProject(leadId);
+        if (options.exclusive && db.prepare(
+          "SELECT id FROM website_versions WHERE lead_id = ? AND status IN ('draft', 'building', 'qa') LIMIT 1",
+        ).get(leadId)) {
+          throw new Error("Website generation already in progress.");
+        }
         const now = new Date().toISOString();
         const maxRow = db
           .prepare(
