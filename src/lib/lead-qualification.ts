@@ -5,8 +5,11 @@ import type {
 } from "@/lib/website-opportunity";
 import { classifyLeads } from "@/lib/website-opportunity";
 
-const GEMINI_URL =
-  "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent";
+function geminiUrl(): string {
+  const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.6-flash";
+  if (!/^[a-zA-Z0-9._-]+$/.test(model)) throw new Error("Invalid GEMINI_MODEL.");
+  return `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+}
 
 export interface LeadQualification {
   opportunityScore: number;
@@ -259,7 +262,7 @@ export async function qualifyLeads(
   }
 
   try {
-    const response = await fetch(GEMINI_URL, {
+    const response = await fetch(geminiUrl(), {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
       body: JSON.stringify({
