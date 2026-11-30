@@ -1,5 +1,8 @@
-const GEMINI_URL =
-  "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent";
+function geminiUrl(): string {
+  const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.6-flash";
+  if (!/^[a-zA-Z0-9._-]+$/.test(model)) throw new Error("Invalid GEMINI_MODEL.");
+  return `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+}
 
 const GEMINI_TIMEOUT_MS = 30 * 1000;
 
@@ -19,7 +22,7 @@ export async function callGemini(
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("Gemini API key is not configured.");
 
-  const response = await fetch(GEMINI_URL, {
+  const response = await fetch(geminiUrl(), {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
     body: JSON.stringify({
