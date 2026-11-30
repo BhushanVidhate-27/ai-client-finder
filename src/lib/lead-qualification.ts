@@ -5,11 +5,7 @@ import type {
 } from "@/lib/website-opportunity";
 import { classifyLeads } from "@/lib/website-opportunity";
 
-function geminiUrl(): string {
-  const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.6-flash";
-  if (!/^[a-zA-Z0-9._-]+$/.test(model)) throw new Error("Invalid GEMINI_MODEL.");
-  return `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-}
+import { callGemini } from "@/lib/gemini";
 
 export interface LeadQualification {
   opportunityScore: number;
@@ -30,10 +26,6 @@ export interface LeadQualification {
 }
 
 export type QualifiedLead = Lead & { qualification: LeadQualification };
-
-type GeminiResponse = {
-  candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-};
 
 type ModelQualification = {
   placeId?: unknown;
@@ -262,29 +254,14 @@ export async function qualifyLeads(
   }
 
   try {
-    const response = await fetch(geminiUrl(), {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: buildPrompt(niche, location, leads, assessments) }] }],
-        generationConfig: { responseMimeType: "application/json", responseSchema: qualificationSchema, temperature: 0.2 },
-      }),
-      signal: AbortSignal.timeout(30 * 1000),
-    });
-    if (!response.ok) throw new Error(`Gemini returned ${response.status}.`);
-
-    const data: GeminiResponse = await response.json();
-    const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!text) throw new Error("Gemini returned no qualification data.");
-
-    const parsed: unknown = JSON.parse(text);
+    const parsed = await callGemini(buildPrompt(niche, location, leads, assessments), qualificationSchema, { temperature: 0.2 });
     if (!parsed || typeof parsed !== "object" || !Array.isArray((parsed as { qualifications?: unknown }).qualifications)) {
       throw new Error("Gemini returned an invalid qualification response.");
     }
 
     const results = new Map<string, LeadQualification>();
     for (const item of (parsed as { qualifications: ModelQualification[] }).qualifications) {
-      if (typeof item.placeId === "string") {
+      if (item && typeof item === "object" && typeof item.placeId === "string") {
         const qualification = parseQualification(item);
         if (qualification) results.set(item.placeId, qualification);
       }
