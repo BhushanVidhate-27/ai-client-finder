@@ -236,7 +236,11 @@ export async function qualifyLeads(
   const attach = (lead: Lead, qualification: LeadQualification): QualifiedLead => ({
     ...lead,
     qualification: finalizeLeadQualification(
-      qualification,
+      lead.businessStatus === "CLOSED_PERMANENTLY" || lead.businessStatus === "CLOSED_TEMPORARILY"
+        ? { ...qualification, qualified: false, opportunityScore: 0, reason: "Excluded: business is reported closed by Google Places." }
+        : qualification.qualified && qualification.opportunityScore < 60
+          ? { ...qualification, qualified: false, reason: "Excluded: opportunity score below qualification threshold." }
+          : qualification,
       assessments.get(lead.placeId) ?? null,
     ),
   });
