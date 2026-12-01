@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { recordOutreachOptOut, removeOutreachOptOut } from "@/lib/data/outreach";
 import { getDb } from "@/lib/data/db";
 import { resetDatabase } from "@/lib/data/schema";
 import { scheduleFollowUps, stopFollowUps } from "@/lib/data/followups";
@@ -25,6 +26,14 @@ describe("durable follow-ups", () => {
     stopFollowUps("l", "reply");
     expect(scheduleFollowUps("s")).toBe(0);
     expect(getDb().prepare("SELECT * FROM outreach_followups WHERE status = 'pending'").all()).toHaveLength(0);
+  });
+  it("cancels schedules on opt-out and never silently resumes them", () => {
+    seed();
+    scheduleFollowUps("s");
+    recordOutreachOptOut("l", "unsubscribe", "test");
+    expect(getDb().prepare("SELECT * FROM outreach_followups WHERE status = 'pending'").all()).toHaveLength(0);
+    removeOutreachOptOut("l");
+    expect(scheduleFollowUps("s")).toBe(0);
   });
   it("does not schedule mock sends", () => {
     seed("mock");
