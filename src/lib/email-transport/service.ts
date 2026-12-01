@@ -34,6 +34,7 @@ import {
   hashOutreachDraft,
   type OutreachSendStatus,
 } from "@/lib/data/outreach";
+import { getDb } from "@/lib/data/db";
 import { scheduleFollowUps } from "@/lib/data/followups";
 import { logActivity } from "@/lib/data/activity";
 import { normalizeRecipientEmail } from "@/lib/outreach-safety/safety";
@@ -312,6 +313,11 @@ export async function transportEmail(
 
   // --- content integrity verification ------------------------------------
   validateContent(request);
+
+  // Recheck durable stop signals immediately before claiming transport.
+  if (getDb().prepare("SELECT lead_id FROM outreach_sequence_stops WHERE lead_id = ? UNION SELECT lead_id FROM outreach_opt_outs WHERE lead_id = ?").get(request.prospectId, request.prospectId)) {
+    throw new EmailTransportError("Outreach sequence stopped; transport is not permitted.", "SEQUENCE_STOPPED");
+  }
 
   // --- idempotency claim (atomic) ----------------------------------------
   const key = request.idempotencyKey;
