@@ -3,7 +3,7 @@ import { getDb, withTransaction } from "@/lib/data/db";
 export function scheduleFollowUps(sendId: string): number {
   return withTransaction(() => {
     const db = getDb();
-    const send = db.prepare("SELECT lead_id, updated_at FROM outreach_sends WHERE id = ? AND status = 'sent' AND provider IS NOT NULL AND provider != 'mock' AND message_id IS NOT NULL").get(sendId) as {lead_id: string; updated_at: string} | undefined;
+    const send = db.prepare("SELECT lead_id, updated_at FROM outreach_sends WHERE id = ? AND NOT EXISTS (SELECT 1 FROM outreach_drafts d WHERE d.id = outreach_sends.draft_id AND json_extract(d.metadata_json, '$.followUpInitialSendId') IS NOT NULL) AND status = 'sent' AND provider IS NOT NULL AND provider != 'mock' AND message_id IS NOT NULL").get(sendId) as {lead_id: string; updated_at: string} | undefined;
     if (!send || db.prepare("SELECT lead_id FROM outreach_sequence_stops WHERE lead_id = ? UNION SELECT lead_id FROM outreach_opt_outs WHERE lead_id = ?").get(send.lead_id, send.lead_id)) return 0;
     const sent = Date.parse(send.updated_at);
     if (!Number.isFinite(sent)) return 0;
