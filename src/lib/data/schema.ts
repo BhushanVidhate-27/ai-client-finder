@@ -347,6 +347,24 @@ const MIGRATIONS: Migration[] = [
         ON outreach_sends(provider) WHERE provider IS NOT NULL;
     `,
   },
+  {
+    version: 8,
+    sql: `
+      CREATE TABLE outreach_followups (
+        initial_send_id TEXT NOT NULL,
+        day INTEGER NOT NULL CHECK(day IN (3, 7)),
+        due_at TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'cancelled', 'completed')),
+        PRIMARY KEY(initial_send_id, day)
+      );
+      CREATE TABLE outreach_sequence_stops (
+        lead_id TEXT PRIMARY KEY,
+        reason TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX idx_followups_due ON outreach_followups(status, due_at);
+    `,
+  },
 ];
 
 export function migrate(db: DatabaseSync): void {
@@ -382,6 +400,8 @@ export function migrate(db: DatabaseSync): void {
 
 export function resetDatabase(db: DatabaseSync): void {
   db.exec(`
+    DROP TABLE IF EXISTS outreach_followups;
+    DROP TABLE IF EXISTS outreach_sequence_stops;
     DROP TABLE IF EXISTS outreach_sends;
     DROP TABLE IF EXISTS outreach_opt_outs;
     DROP TABLE IF EXISTS outreach_approvals;
