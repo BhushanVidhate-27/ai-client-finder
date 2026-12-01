@@ -34,6 +34,7 @@ import {
   hashOutreachDraft,
   type OutreachSendStatus,
 } from "@/lib/data/outreach";
+import { scheduleFollowUps } from "@/lib/data/followups";
 import { logActivity } from "@/lib/data/activity";
 import { normalizeRecipientEmail } from "@/lib/outreach-safety/safety";
 import { MockEmailTransportProvider } from "@/lib/email-transport/providers/mock";
@@ -393,6 +394,14 @@ export async function transportEmail(
     provider: request.providerId,
     messageId: delivery.messageId,
   });
+
+  if (!provider.isMock && !options.providerOverride && delivery.messageId) {
+    try {
+      scheduleFollowUps(sendId);
+    } catch {
+      logActivity({ action: "followup.schedule_failed", leadId: request.prospectId, metadata: { sendId } });
+    }
+  }
 
   logActivity({
     action: "email_transport.sent",
