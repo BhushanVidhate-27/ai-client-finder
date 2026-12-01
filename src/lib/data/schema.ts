@@ -365,6 +365,15 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX idx_followups_due ON outreach_followups(status, due_at);
     `,
   },
+  {
+    version: 9,
+    sql: `
+      CREATE TABLE outreach_message_bindings (
+        rfc_message_id TEXT PRIMARY KEY,
+        send_id TEXT NOT NULL UNIQUE
+      );
+    `,
+  },
 ];
 
 export function migrate(db: DatabaseSync): void {
@@ -400,6 +409,7 @@ export function migrate(db: DatabaseSync): void {
 
 export function resetDatabase(db: DatabaseSync): void {
   db.exec(`
+    DROP TABLE IF EXISTS outreach_message_bindings;
     DROP TABLE IF EXISTS outreach_followups;
     DROP TABLE IF EXISTS outreach_sequence_stops;
     DROP TABLE IF EXISTS outreach_sends;
