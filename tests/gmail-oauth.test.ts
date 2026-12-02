@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { refreshGmailAccessToken } from "@/lib/outreach-safety/gmail-oauth";
 
-const env = {GMAIL_CLIENT_ID: "client", GMAIL_CLIENT_SECRET: "secret", GMAIL_REFRESH_TOKEN: "refresh"};
+const env = {NODE_ENV: "test" as const, GMAIL_CLIENT_ID: "client", GMAIL_CLIENT_SECRET: "secret", GMAIL_REFRESH_TOKEN: "refresh"};
 describe("Gmail OAuth refresh", () => {
   it("fails before network access when configuration is missing", async () => {
     const fetcher = vi.fn<typeof fetch>();
-    await expect(refreshGmailAccessToken({}, fetcher)).rejects.toThrow("configuration missing");
+    await expect(refreshGmailAccessToken({NODE_ENV: "test"}, fetcher)).rejects.toThrow("configuration missing");
     expect(fetcher).not.toHaveBeenCalled();
   });
   it("returns a valid bearer token", async () => {
