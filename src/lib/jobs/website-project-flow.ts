@@ -130,7 +130,7 @@ export async function runWebsiteProjectGeneration(
     metadata: { projectId: project.projectId },
   });
 
-  const version = createWebsiteProjectVersion(leadId);
+  const version = createWebsiteProjectVersion(leadId, { exclusive: true });
   const workspaceId = version.workspaceId!;
   logActivity({
     action: "website.version_draft_created",
@@ -279,8 +279,13 @@ export async function runWebsiteProjectGeneration(
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
   } catch (error: any) {
-    if (error instanceof JobStoppedError) throw error;
     const record = getWebsiteVersion(version.projectId);
+    if (error instanceof JobStoppedError) {
+      if (record && ["draft", "building", "qa", "ready"].includes(record.status)) {
+        markWebsiteVersionStopped(version.projectId);
+      }
+      throw error;
+    }
     if (record && !["failed", "stopped", "current", "ready"].includes(record.status)) {
       markWebsiteVersionFailed(version.projectId, { stage: "flow", reason: errorMessage(error) });
     }

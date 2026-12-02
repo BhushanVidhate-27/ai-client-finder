@@ -424,7 +424,7 @@ export default function AppHome() {
     }
   };
 
-  const handleGenerateWebsite = async (lead: Lead) => {
+  const handleGenerateWebsite = async (lead: Lead, regenerate = false) => {
     if (!lead.research?.websiteResearch) return;
     setError(null);
     setLeads((prev) =>
@@ -442,6 +442,7 @@ export default function AppHome() {
         body: JSON.stringify({
           lead,
           websiteResearch: lead.research.websiteResearch,
+          regenerate,
         }),
       });
       const data = await response.json();
@@ -828,7 +829,7 @@ export default function AppHome() {
                                       : "Update"}
                                   </button>
                                   <button
-                                    onClick={() => handleGenerateWebsite(lead)}
+                                    onClick={() => handleGenerateWebsite(lead, true)}
                                     className="text-[10px] font-medium text-purple-700 hover:text-purple-900"
                                   >
                                     Regenerate

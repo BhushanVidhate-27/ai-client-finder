@@ -14,6 +14,10 @@ const PUBLIC_PATHS = new Set([
 
 export const proxy: NextProxy = async (request) => {
   const { pathname } = request.nextUrl;
+  // Exact machine-only endpoint authenticates its own bearer credential.
+  if (pathname === "/api/internal/followups" && request.method === "POST") {
+    return NextResponse.next();
+  }
   const isPublicPath = PUBLIC_PATHS.has(pathname);
 
   if (

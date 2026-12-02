@@ -18,6 +18,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { stopFollowUps } from "@/lib/data/followups";
 import { resetDatabase } from "@/lib/data/schema";
 import { getDb } from "@/lib/data/db";
 import { createCampaign, linkCampaignLead } from "@/lib/data/campaigns";
@@ -1071,4 +1072,21 @@ describe("MockEmailTransportProvider", () => {
     const provider = new MockEmailTransportProvider();
     expect(provider.inspect("nonexistent")).toBeNull();
   });
+});
+
+describe("late outreach cancellation", () => {
+  for (const reason of ["reply", "cancelled", "opt_out"] as const) {
+    it("blocks a previously approved request after " + reason, async () => {
+      const fix = fullReady(makePlaceId("late-" + reason));
+      const request = buildRequest(fix);
+      expect(request.agent10Result.decision).toBe("TRANSPORT_READY");
+      if (reason === "opt_out") {
+        recordOutreachOptOut(fix.lead.id, "unsubscribe", "test");
+      } else {
+        stopFollowUps(fix.lead.id, reason);
+      }
+      await expect(transportEmail(request)).rejects.toThrow(EmailTransportError);
+      expect(countRows("outreach_sends")).toBe(0);
+    });
+  }
 });

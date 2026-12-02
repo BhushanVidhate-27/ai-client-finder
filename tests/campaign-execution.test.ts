@@ -802,7 +802,8 @@ describe("Campaign Execution (Step 16) — durable runner + API", () => {
     expect(drafts[0].status).toBe("eligible");
     expect(drafts[0].websiteVersionId).toBe(current.projectId);
     expect(drafts[0].websiteUrl).toMatch(/^https?:\/\//);
-    expect(drafts[0].subject).toContain("website is live");
+    expect(drafts[0].subject).toContain("Website concept for");
+    expect(drafts[0].body).toContain("not your official website");
   });
 
   it("33. full runner pipeline never sends email", async () => {
