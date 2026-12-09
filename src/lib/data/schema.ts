@@ -374,6 +374,22 @@ const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 10,
+    sql: `
+      CREATE TABLE product_sales_drafts (
+        id TEXT PRIMARY KEY,
+        lead_id TEXT NOT NULL REFERENCES leads(id),
+        mode TEXT NOT NULL CHECK(mode IN ('print_shop', 'printer_dealer')),
+        verified_name TEXT NOT NULL,
+        evidence TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(lead_id, mode)
+      );
+    `,
+  },
 ];
 
 export function migrate(db: DatabaseSync): void {
@@ -409,6 +425,7 @@ export function migrate(db: DatabaseSync): void {
 
 export function resetDatabase(db: DatabaseSync): void {
   db.exec(`
+    DROP TABLE IF EXISTS product_sales_drafts;
     DROP TABLE IF EXISTS outreach_message_bindings;
     DROP TABLE IF EXISTS outreach_followups;
     DROP TABLE IF EXISTS outreach_sequence_stops;

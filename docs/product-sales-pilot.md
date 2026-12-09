@@ -1,0 +1,9 @@
+# Print Automation sales pilot
+
+Open Product sales from the authenticated home screen. This isolated draft-only workflow searches for printing shops or printer/copier dealers. The search respects GOOGLE_PLACES_MAX_PAGES and does not claim search matches are qualified prospects.
+
+Independently verify a business and its relevance, then enter its verified name and verification source. Do not persist raw provider search results in this workflow; follow the applicable provider terms for any use of data. Save one draft per canonical lead and mode. Drafts are deliberately separate from the website transport pipeline, use no website-version claims and cannot initiate delivery. The do-not-contact action records the existing shared lead opt-out and cancels pending followups.
+
+The owner must review the message, contact channel, recipient permission and applicable laws before manual contact. No bulk send, messaging API or production deployment is enabled. Product readiness, pricing and partnership terms must be approved before promising them to customers.
+
+Remaining: richer CRM stages, campaign-level tracking, approved product assets, controlled transport integration (if appropriate), reply handling and independent browser/runtime verification.
