@@ -75,12 +75,12 @@ describe("discoveryPoolSize", () => {
     expect(discoveryPoolSize(5)).toBe(15);
   });
 
-  it("caps at the single-request Places page limit", () => {
-    expect(discoveryPoolSize(8)).toBe(20);
-    expect(discoveryPoolSize(10)).toBe(20);
-    expect(discoveryPoolSize(20)).toBe(20);
-    expect(discoveryPoolSize(50)).toBe(20);
-    expect(discoveryPoolSize(1000)).toBe(20);
+  it("caps the requested pool at 60 across pages", () => {
+    expect(discoveryPoolSize(8)).toBe(24);
+    expect(discoveryPoolSize(10)).toBe(30);
+    expect(discoveryPoolSize(20)).toBe(60);
+    expect(discoveryPoolSize(50)).toBe(60);
+    expect(discoveryPoolSize(1000)).toBe(60);
   });
 });
 

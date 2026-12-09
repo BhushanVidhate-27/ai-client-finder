@@ -79,20 +79,21 @@ export interface LeadWithQualification {
 const REQUEST_TIMEOUT_MS = 8000;
 const MAX_REDIRECTS = 5;
 const MAX_PROBE_BODY_BYTES = 65_536;
-/** Text Search returns at most this many places per request. */
+/** Text Search returns at most 20 places per request, 60 across pages. */
 export const MAX_PLACES_PAGE = 20;
+const MAX_PLACES_POOL = 60;
 /** How many candidates we request per genuine opportunity wanted. */
 export const DISCOVERY_POOL_MULTIPLIER = 3;
 
 /**
  * Returns how many Google Places candidates to request so that a "find N
  * opportunities" request can surface enough candidates to actually find N
- * genuine opportunities. Capped at what the Places API hands back in one
- * request (MAX_PLACES_PAGE).
+ * genuine opportunities. Capped at 60; the discovery adapter applies the
+ * owner's separate request budget (one page by default).
  */
 export function discoveryPoolSize(leadCount: number): number {
   const raw = Math.max(leadCount, Math.ceil(leadCount * DISCOVERY_POOL_MULTIPLIER));
-  return Math.min(raw, MAX_PLACES_PAGE);
+  return Math.min(raw, MAX_PLACES_POOL);
 }
 
 function isHtmlContentType(contentType: string | null): boolean {
