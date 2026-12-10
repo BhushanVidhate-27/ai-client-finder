@@ -1,0 +1,29 @@
+# Operator staging and restart checklist
+
+This app is a single-operator Next.js/Node service. Do not put it on static
+hosting or on independent workers with different SQLite disks. Use Node 24,
+one web process, HTTPS, a private SQLite WAL volume and a persistent generated
+website workspace. Keep both volumes out of source control. Verify the host's
+backup and the loss-of-volume recovery plan before accepting real leads.
+
+1. Put ADMIN_USERNAME, ADMIN_PASSWORD and a separate random SESSION_SECRET
+   of at least 32 bytes in the host's secret settings. Rotating the session
+   secret revokes existing cookies. Keep the hostname behind an approved
+   access control proxy for staging where possible. Do not put secrets in
+   deployment logs or tech support chats.
+2. Set absolute DATABASE_PATH and WORKSPACES_ROOT on mounted storage. Run
+   `node scripts/operator-preflight.mjs` with the service's environment.
+   This returns booleans and missing settings; it does not query a provider or
+   prove that a mount is durable.
+3. Install/build/start with `npm ci`, `npm run build`, `npm start`. In staging:
+   Keep Gmail follow-ups disabled initially. Leave Resend credentials unset
+   and do not configure candidate-site deployments until separately approved.
+4. Verify signed-out access is denied. Test Product Sales using synthetic
+   candidates, owner confirmation, one duplicate draft, and suppression.
+   Restart the service with the same two mounts, sign back in, and verify the
+   offer revisions, draft, suppression, and preview remain. Check that there
+   were zero external sends or deployments. Restore a disposable backup.
+5. Only after scope is approved, test the provider API from the staging host
+   with synthetic or otherwise authorized data. Confirm outbound cost limits,
+   consent/channel policy and provider dashboards. Verifying credential
+   presence at step 2 is not a live test.
