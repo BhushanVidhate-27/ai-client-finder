@@ -7,3 +7,7 @@ Independently verify a business and its relevance, then enter its verified name 
 The owner must review the message, contact channel, recipient permission and applicable laws before manual contact. No bulk send, messaging API or production deployment is enabled. Product readiness, pricing and partnership terms must be approved before promising them to customers.
 
 Remaining: richer CRM stages, campaign-level tracking, approved product assets, controlled transport integration (if appropriate), reply handling and independent browser/runtime verification.
+
+## Reusable offers
+
+Choose **Create a reusable offer** on Product Sales to save a label, search niche, a direct or referral objective, and operator-supplied description. A new revision applies to future drafts. An existing draft remains tied to its original revision and cannot be silently reworded; the UI marks it as reused. The same business can have separate drafts for different offers, but do-not-contact is still global. These records are application data, not GitHub source. Nothing here authorizes sending.

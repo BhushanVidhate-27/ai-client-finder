@@ -23,6 +23,8 @@ export interface SalesDraft {
   body: string;
   createdAt: string;
   suppressed: boolean;
+  offerName?: string;
+  offerRevision?: number;
 }
 
 function mapDraft(row: Record<string, unknown>): SalesDraft {
@@ -34,12 +36,29 @@ function mapDraft(row: Record<string, unknown>): SalesDraft {
     subject: suppressed ? "" : String(row.subject),
     body: suppressed ? "" : String(row.body),
     createdAt: String(row.created_at), suppressed,
+    offerName: row.offer_name ? String(row.offer_name) : undefined,
+    offerRevision: row.offer_revision ? Number(row.offer_revision) : undefined,
   };
 }
 
+const OFFER_DRAFT_COLUMNS = `d.id, d.lead_id, CASE r.intent WHEN 'partner' THEN 'printer_dealer' ELSE 'print_shop' END AS mode,
+  d.verified_name, d.evidence, d.subject, d.body, d.created_at, r.name AS offer_name, d.offer_revision`;
+const OFFER_DRAFT_JOIN = `sales_offer_drafts d JOIN sales_offer_revisions r
+  ON r.offer_id = d.offer_id AND r.revision = d.offer_revision`;
+
 export function listSalesDrafts(): SalesDraft[] {
-  return getDb().prepare("SELECT * FROM product_sales_drafts ORDER BY created_at DESC LIMIT 200")
-    .all().map(mapDraft);
+  return getDb().prepare(`
+    SELECT id, lead_id, mode, verified_name, evidence, subject, body, created_at, NULL AS offer_name, NULL AS offer_revision
+    FROM product_sales_drafts
+    UNION ALL SELECT ${OFFER_DRAFT_COLUMNS} FROM ${OFFER_DRAFT_JOIN}
+    ORDER BY created_at DESC LIMIT 200
+  `).all().map(mapDraft);
+}
+
+export function readOfferDraft(id: string): SalesDraft {
+  const row = getDb().prepare(`SELECT ${OFFER_DRAFT_COLUMNS} FROM ${OFFER_DRAFT_JOIN} WHERE d.id = ?`).get(id);
+  if (!row) throw new SalesInputError("Draft not found.");
+  return mapDraft(row);
 }
 
 export class SalesInputError extends Error {}
@@ -86,7 +105,9 @@ export function saveSalesDraft(input: {
 
 export function suppressSalesDraft(id: unknown): void {
   const draftId = checkedText(id, "draft ID", 100);
-  const row = getDb().prepare("SELECT lead_id FROM product_sales_drafts WHERE id = ?").get(draftId);
+  const db = getDb();
+  const row = db.prepare("SELECT lead_id FROM product_sales_drafts WHERE id = ?").get(draftId) ??
+    db.prepare("SELECT lead_id FROM sales_offer_drafts WHERE id = ?").get(draftId);
   if (!row) throw new SalesInputError("Draft not found.");
   recordOutreachOptOut(String(row.lead_id), "Operator recorded do not contact", "product_sales");
 }

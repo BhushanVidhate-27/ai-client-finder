@@ -4,12 +4,22 @@ import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import type { SalesDraft, SalesMode } from "@/lib/data/product-sales";
 
+import type { SalesOffer } from "@/lib/data/sales-offers";
+
 type Candidate = { placeId: string; name: string; address: string };
 const inputStyle = "w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-white";
 const actionStyle = "rounded-md border border-zinc-600 px-4 py-2 text-sm font-medium disabled:opacity-50";
 
-export default function ProductSalesClient({ initialDrafts }: { initialDrafts: SalesDraft[] }) {
+export default function ProductSalesClient({ initialDrafts, initialOffers }: { initialDrafts: SalesDraft[]; initialOffers: SalesOffer[] }) {
   const [mode, setMode] = useState<SalesMode>("print_shop");
+  const [offers, setOffers] = useState(initialOffers);
+  const [selectedOfferId, setSelectedOfferId] = useState("");
+  const [offerName, setOfferName] = useState("");
+  const [niche, setNiche] = useState("");
+  const [intent, setIntent] = useState<"direct" | "partner">("direct");
+  const [note, setNote] = useState("");
+  const currentOffer = offers.find(offer => offer.id === selectedOfferId);
+  const profile = currentOffer ? { offerId: currentOffer.id, offerRevision: currentOffer.revision } : {};
   const [location, setLocation] = useState("");
   const [count, setCount] = useState(20);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
@@ -33,7 +43,7 @@ export default function ProductSalesClient({ initialDrafts }: { initialDrafts: S
   async function search(event: FormEvent) {
     event.preventDefault(); setBusy(true); setMessage(""); setCandidates([]); setSelected(null); setConfirmed(false);
     try {
-      const data = await post({ action: "search", mode, location, count });
+      const data = await post({ action: "search", mode, location, count, ...profile });
       setCandidates(data.candidates);
       setMessage(data.candidates.length + " candidates. Independently verify relevance before saving a draft.");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Search failed."); }
@@ -44,10 +54,38 @@ export default function ProductSalesClient({ initialDrafts }: { initialDrafts: S
     event.preventDefault(); if (!selected || !confirmed) return;
     setBusy(true); setMessage("");
     try {
-      const { draft } = await post({ action: "save", mode, placeId: selected.placeId, verifiedName: name, evidence, confirmed });
+      const { draft, reused } = await post({ action: "save", mode, placeId: selected.placeId, verifiedName: name, evidence, confirmed, ...profile });
       setDrafts(current => [draft, ...current.filter(item => item.id !== draft.id)]);
-      setSelected(null); setConfirmed(false); setMessage("Draft saved. Nothing was sent.");
+      setSelected(null); setConfirmed(false); setMessage(reused ? "Earlier draft kept under its original offer revision. Nothing was sent." : "Draft saved. Nothing was sent.");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Save failed."); }
+    finally { setBusy(false); }
+  }
+
+  function selectOffer(value: string) {
+    const offer = offers.find(item => item.id === value);
+    setSelectedOfferId(value);
+    setOfferName(offer?.name ?? "");
+    setNiche(offer?.niche ?? "");
+    setIntent(offer?.intent ?? "direct");
+    setNote(offer?.note ?? "");
+    setCandidates([]);
+    setSelected(null);
+    setConfirmed(false);
+  }
+
+  async function saveOffer(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setMessage("");
+    try {
+      const { offer } = await post({ action: "save_offer", name: offerName, niche, intent, note, ...profile });
+      setOffers(current => [offer, ...current.filter(item => item.id !== offer.id)]);
+      setSelectedOfferId(offer.id);
+      setCandidates([]);
+      setSelected(null);
+      setConfirmed(false);
+      setMessage("Offer saved. No campaign was started.");
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Offer could not be saved."); }
     finally { setBusy(false); }
   }
 
@@ -63,11 +101,30 @@ export default function ProductSalesClient({ initialDrafts }: { initialDrafts: S
   return <main className="min-h-screen bg-zinc-950 text-zinc-100 px-4 py-8">
     <div className="mx-auto max-w-5xl space-y-8">
       <Link href="/" className="text-sm text-zinc-300 underline">Back to website sales</Link>
-      <header><p className="text-sm text-red-400">Print Automation</p><h1 className="text-3xl font-semibold mt-2">Product sales</h1><p className="text-zinc-300 mt-2">Find potential shops and distribution partners. Research candidates and prepare individual drafts without automatic messaging.</p></header>
-      <form onSubmit={search} className="grid gap-4 rounded-lg border border-zinc-800 p-4 sm:grid-cols-2">
-        <label>Sales mode<select className={inputStyle} value={mode} disabled={busy} onChange={e => {setMode(e.target.value as SalesMode); setCandidates([]); setSelected(null); setConfirmed(false);}}>
-          <option value="print_shop">Printing shops</option><option value="printer_dealer">Printer dealer partnerships</option>
+      <header><p className="text-sm text-red-400">Draft-only workspace</p><h1 className="text-3xl font-semibold mt-2">Product sales</h1><p className="text-zinc-300 mt-2">Find potential shops and distribution partners. Research candidates and prepare individual drafts without automatic messaging.</p></header>
+      <section className="rounded-lg border border-zinc-800 p-4">
+        <label>Offer <select className={inputStyle} value={selectedOfferId} disabled={busy} onChange={e => selectOffer(e.target.value)}>
+          <option value="">Print shop and dealer presets</option>
+          {offers.map(offer => <option key={offer.id} value={offer.id}>{offer.name} (v{offer.revision})</option>)}
         </select></label>
+        <details className="mt-3">
+          <summary className="cursor-pointer text-sm underline">{currentOffer ? "Edit this offer" : "Create a reusable offer"}</summary>
+          <form className="mt-3 space-y-3" onSubmit={saveOffer}>
+            <label className="block">Offer name<input className={inputStyle} required maxLength={100} value={offerName} onChange={e => setOfferName(e.target.value)} /></label>
+            <label className="block">Business type to search<input className={inputStyle} required maxLength={160} value={niche} onChange={e => setNiche(e.target.value)} /></label>
+            <label className="block">Objective<select className={inputStyle} value={intent} onChange={e => setIntent(e.target.value === "partner" ? "partner" : "direct")}>
+              <option value="direct">Direct sales</option><option value="partner">Partner referral</option>
+            </select></label>
+            <label className="block">Offer description for drafts<input className={inputStyle} required maxLength={500} value={note} onChange={e => setNote(e.target.value)} /></label>
+            <p className="text-sm text-zinc-400">Use only confirmed facts. Old drafts keep their original offer wording.</p>
+            <button type="submit" className={actionStyle} disabled={busy}>{currentOffer ? "Save a new revision" : "Save reusable offer"}</button>
+          </form>
+        </details>
+      </section>
+      <form onSubmit={search} className="grid gap-4 rounded-lg border border-zinc-800 p-4 sm:grid-cols-2">
+        {!currentOffer && <label>Sales mode<select className={inputStyle} value={mode} disabled={busy} onChange={e => {setMode(e.target.value as SalesMode); setCandidates([]); setSelected(null); setConfirmed(false);}}>
+          <option value="print_shop">Printing shops</option><option value="printer_dealer">Printer dealer partnerships</option>
+        </select></label>}
         <label>Location<input className={inputStyle} value={location} onChange={e => setLocation(e.target.value)} required maxLength={160} disabled={busy} placeholder="Pune, India" /></label>
         <label>Candidate limit<input className={inputStyle} type="number" min={1} max={60} value={count} onChange={e => setCount(Number(e.target.value))} required disabled={busy} /></label>
         <button className={actionStyle} disabled={busy || !location.trim()} type="submit">{busy ? "Working…" : "Find candidates"}</button>
@@ -88,7 +145,7 @@ export default function ProductSalesClient({ initialDrafts }: { initialDrafts: S
       <section className="space-y-4"><h2 className="text-xl font-semibold">Saved drafts</h2>
         {drafts.length === 0 && <p className="text-zinc-400">No drafts saved yet.</p>}
         {drafts.map(draft => <article key={draft.id} className="rounded-lg border border-zinc-800 p-4 space-y-3">
-          <div className="flex flex-wrap justify-between gap-2"><h3 className="font-semibold">{draft.verifiedName}</h3><span className="text-sm text-zinc-400">{draft.mode === "print_shop" ? "Shop" : "Dealer"}</span></div>
+          <div className="flex flex-wrap justify-between gap-2"><h3 className="font-semibold">{draft.verifiedName}</h3><span className="text-sm text-zinc-400">{draft.offerName ? `${draft.offerName} · v${draft.offerRevision}` : draft.mode === "print_shop" ? "Shop" : "Dealer"}</span></div>
           <p className="text-sm text-zinc-400 break-words">Evidence: {draft.evidence}</p>
           {draft.suppressed ? <p className="text-red-400">Do not contact — draft hidden</p> : <>
             <p className="font-medium">{draft.subject}</p><p className="whitespace-pre-wrap break-words text-zinc-300">{draft.body}</p>

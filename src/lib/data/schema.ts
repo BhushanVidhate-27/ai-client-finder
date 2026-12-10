@@ -400,6 +400,39 @@ const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 12,
+    sql: `
+      CREATE TABLE sales_offers (
+        id TEXT PRIMARY KEY,
+        current_revision INTEGER NOT NULL CHECK (current_revision > 0),
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE sales_offer_revisions (
+        offer_id TEXT NOT NULL REFERENCES sales_offers(id),
+        revision INTEGER NOT NULL CHECK (revision > 0),
+        name TEXT NOT NULL,
+        search_niche TEXT NOT NULL,
+        intent TEXT NOT NULL CHECK (intent IN ('direct', 'partner')),
+        offer_note TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (offer_id, revision)
+      );
+      CREATE TABLE sales_offer_drafts (
+        id TEXT PRIMARY KEY,
+        offer_id TEXT NOT NULL,
+        offer_revision INTEGER NOT NULL,
+        lead_id TEXT NOT NULL REFERENCES leads(id),
+        verified_name TEXT NOT NULL,
+        evidence TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE (offer_id, lead_id),
+        FOREIGN KEY (offer_id, offer_revision) REFERENCES sales_offer_revisions(offer_id, revision)
+      );
+    `,
+  },
 ];
 
 export function migrate(db: DatabaseSync): void {
@@ -435,6 +468,9 @@ export function migrate(db: DatabaseSync): void {
 
 export function resetDatabase(db: DatabaseSync): void {
   db.exec(`
+    DROP TABLE IF EXISTS sales_offer_drafts;
+    DROP TABLE IF EXISTS sales_offer_revisions;
+    DROP TABLE IF EXISTS sales_offers;
     DROP TABLE IF EXISTS admin_login_rate_limit;
     DROP TABLE IF EXISTS product_sales_drafts;
     DROP TABLE IF EXISTS outreach_message_bindings;
