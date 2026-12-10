@@ -6,8 +6,16 @@ interface SessionPayload {
   exp: number;
 }
 
-function getSecret(): string {
-  return process.env.SESSION_SECRET ?? "";
+const MIN_SESSION_SECRET_BYTES = 32;
+const MAX_SESSION_TOKEN_LENGTH = 2048;
+
+function getSecret(): string | null {
+  const value = process.env.SESSION_SECRET ?? "";
+  return new TextEncoder().encode(value).length >= MIN_SESSION_SECRET_BYTES ? value : null;
+}
+
+export function isSessionSigningConfigured(): boolean {
+  return getSecret() !== null;
 }
 
 function b64urlEncode(bytes: Uint8Array): string {
@@ -53,6 +61,8 @@ export async function createSessionToken(
   sub: string,
   maxAgeSeconds = SESSION_MAX_AGE_SECONDS,
 ): Promise<string> {
+  const secret = getSecret();
+  if (!secret) throw new Error("Session signing is not configured.");
   const payload: SessionPayload = {
     sub,
     exp: Math.floor(Date.now() / 1000) + maxAgeSeconds,
@@ -60,7 +70,7 @@ export async function createSessionToken(
   const payloadEncoded = b64urlEncode(
     new TextEncoder().encode(JSON.stringify(payload)),
   );
-  const signature = await hmacHex(payloadEncoded, getSecret());
+  const signature = await hmacHex(payloadEncoded, secret);
   return `${payloadEncoded}.${signature}`;
 }
 
@@ -68,13 +78,14 @@ export async function verifySessionToken(
   token: string,
 ): Promise<string | null> {
   const secret = getSecret();
-  if (!secret) return null;
+  if (!secret || token.length > MAX_SESSION_TOKEN_LENGTH) return null;
 
   const dotIndex = token.indexOf(".");
   if (dotIndex <= 0) return null;
   const payloadEncoded = token.slice(0, dotIndex);
   const signature = token.slice(dotIndex + 1);
 
+  if (!/^[A-Za-z0-9_-]+$/.test(payloadEncoded) || !/^[a-f0-9]{64}$/.test(signature)) return null;
   const expected = await hmacHex(payloadEncoded, secret);
   if (!safeEqual(signature, expected)) return null;
 
@@ -87,10 +98,10 @@ export async function verifySessionToken(
     return null;
   }
 
-  if (typeof payload.sub !== "string" || typeof payload.exp !== "number") {
+  if (!payload || typeof payload.sub !== "string" || !payload.sub || !Number.isSafeInteger(payload.exp)) {
     return null;
   }
-  if (payload.exp < Math.floor(Date.now() / 1000)) return null;
+  if (payload.exp <= Math.floor(Date.now() / 1000)) return null;
 
   return payload.sub;
 }

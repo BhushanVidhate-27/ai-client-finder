@@ -85,7 +85,7 @@ let tmpRoot: string;
 beforeEach(() => {
   tmpRoot = mkdtempSync(path.join(tmpdir(), "acf-deploy-flow-"));
   process.env.WORKSPACES_ROOT = tmpRoot;
-  process.env.SESSION_SECRET = "test-secret";
+  process.env.SESSION_SECRET = "synthetic-session-key-32-bytes-or-longer";
   delete process.env.VERCEL_TOKEN;
   delete process.env.NETLIFY_TOKEN;
   delete process.env.NETLIFY_SITE_ID;

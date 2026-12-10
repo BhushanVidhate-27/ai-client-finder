@@ -390,6 +390,16 @@ const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 11,
+    sql: `
+      CREATE TABLE admin_login_rate_limit (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        window_start_ms INTEGER NOT NULL,
+        attempts INTEGER NOT NULL CHECK (attempts > 0)
+      );
+    `,
+  },
 ];
 
 export function migrate(db: DatabaseSync): void {
@@ -425,6 +435,7 @@ export function migrate(db: DatabaseSync): void {
 
 export function resetDatabase(db: DatabaseSync): void {
   db.exec(`
+    DROP TABLE IF EXISTS admin_login_rate_limit;
     DROP TABLE IF EXISTS product_sales_drafts;
     DROP TABLE IF EXISTS outreach_message_bindings;
     DROP TABLE IF EXISTS outreach_followups;

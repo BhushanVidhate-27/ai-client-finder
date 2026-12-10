@@ -87,7 +87,7 @@ let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   sequence += 1;
   resetDatabase(getDb());
-  process.env.SESSION_SECRET = "test-secret";
+  process.env.SESSION_SECRET = "synthetic-session-key-32-bytes-or-longer";
   delete process.env.EMAIL_TRANSPORT_CONFIGURED;
   delete process.env.EMAIL_TRANSPORT_PROVIDER;
   delete process.env.RESEND_API_KEY;
