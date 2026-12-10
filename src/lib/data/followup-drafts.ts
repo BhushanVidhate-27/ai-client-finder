@@ -1,9 +1,10 @@
 import { getDb, withTransaction } from "@/lib/data/db";
 import { createOutreachDraft } from "@/lib/data/outreach";
 
-export function prepareDueFollowUpDrafts(now = new Date().toISOString()): string[] {
+export function prepareDueFollowUpDrafts(now = new Date().toISOString(), assertActive?: () => void): string[] {
   if (!Number.isFinite(Date.parse(now))) throw new Error("Invalid follow-up clock");
   return withTransaction(() => {
+    assertActive?.();
     const db = getDb();
     const rows = db.prepare(`SELECT f.initial_send_id, f.day, s.lead_id, s.recipient_email,
       d.subject, d.website_version_id, d.website_url

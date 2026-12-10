@@ -27,7 +27,8 @@ export function operatorPreflight(env = process.env, runtimeVersion = process.ve
     issues.push("Set WORKSPACES_ROOT to an absolute, writable persistent directory.");
   }
   const followups = env.FOLLOWUP_RUNNER_ENABLED === "1";
-  if (followups && (!env.FOLLOWUP_RUNNER_SECRET || env.FOLLOWUP_RUNNER_SECRET.length < 32 ||
+  const followupSecretBytes = Buffer.byteLength(env.FOLLOWUP_RUNNER_SECRET?.trim() ?? "");
+  if (followups && (followupSecretBytes < 32 || followupSecretBytes > 500 ||
       !has("GMAIL_CLIENT_ID") || !has("GMAIL_CLIENT_SECRET") || !has("GMAIL_REFRESH_TOKEN"))) {
     issues.push("Disable the draft-only follow-up runner or complete its authorization settings.");
   }

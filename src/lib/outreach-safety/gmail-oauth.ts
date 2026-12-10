@@ -18,6 +18,18 @@ export async function refreshGmailAccessToken(env: NodeJS.ProcessEnv = process.e
   return data.access_token;
 }
 
-export async function runConfiguredGmailFollowUpCycle(): Promise<string[]> {
-  return runGmailFollowUpCycle(await refreshGmailAccessToken());
+export async function runConfiguredGmailFollowUpCycle(
+  hooks: { signal?: AbortSignal; prepareDrafts?: (now: string) => string[] } = {},
+): Promise<string[]> {
+  const signal = hooks.signal;
+  const boundedFetch: typeof fetch = (resource, init) => {
+    signal?.throwIfAborted();
+    const perRequest = init?.signal;
+    return fetch(resource, {
+      ...init,
+      signal: signal && perRequest ? AbortSignal.any([signal, perRequest]) : signal ?? perRequest,
+    });
+  };
+  const token = await refreshGmailAccessToken(process.env, boundedFetch);
+  return runGmailFollowUpCycle(token, undefined, boundedFetch, hooks);
 }

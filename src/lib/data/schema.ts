@@ -433,6 +433,20 @@ const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 13,
+    sql: `
+      CREATE TABLE followup_runner_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        lease_id TEXT,
+        lease_expires_at INTEGER,
+        started_at INTEGER NOT NULL,
+        last_finished_at INTEGER,
+        last_outcome TEXT CHECK (last_outcome IN ('succeeded', 'failed', 'expired')),
+        prepared_count INTEGER CHECK (prepared_count >= 0)
+      );
+    `,
+  },
 ];
 
 export function migrate(db: DatabaseSync): void {
@@ -468,6 +482,7 @@ export function migrate(db: DatabaseSync): void {
 
 export function resetDatabase(db: DatabaseSync): void {
   db.exec(`
+    DROP TABLE IF EXISTS followup_runner_state;
     DROP TABLE IF EXISTS sales_offer_drafts;
     DROP TABLE IF EXISTS sales_offer_revisions;
     DROP TABLE IF EXISTS sales_offers;

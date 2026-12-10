@@ -67,3 +67,21 @@ state before considering failover. Never restore over the running app's path;
 if verification fails, keep the originals and do not switch service traffic.
 After a filesystem error, do not assume a target was published or absent: verify
 it in isolation or choose a fresh target for the next attempt.
+
+### Check the draft-only follow-up worker
+
+With the runner intentionally enabled in approved staging, keep its random
+bearer secret in the host's secret manager (32–500 bytes). The scheduled
+`POST /api/internal/followups` reconciles inbox replies **before** writing
+pending-review drafts. There is no automatic transport. Two invocations
+sharing the same SQLite file cannot hold the lease at once. The provider
+work has a 90-second deadline; the lease expires after two minutes. An old
+run cannot write drafts after another invocation takes over.
+
+The owner-only `GET /api/admin/outreach/followup-status` exposes just the
+gate, timing, last outcome and draft count; no tokens, mail content, or
+provider errors. A stale run may be retried by the next already-authorized
+scheduler invocation. Review existing drafts before intervening. Treat
+partial or failed reply reconciliation as blocked, never as “no replies.”
+Keep the runner disabled while testing backup/restore and use mocked Gmail
+for synthetic worker checks.
