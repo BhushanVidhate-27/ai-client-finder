@@ -153,3 +153,12 @@ edit the database. The read-only status route requires a known run ID to
 check the provider. No run ID means the app cannot verify whether the
 provider accepted it. This slice adds a hold, not a manual mechanism
 to adopt an existing deployment or release a verified abandoned attempt.
+
+The read-only provider check now compares the returned deployment ID
+against the persisted ID. It distinguishes absent credentials, missing
+references, unreachable providers, mismatched receipts, and a local
+record that changed during the request. A matching receipt is a
+point-in-time observation: it never changes deployment state, stores the
+provider URL, clears the hold or submits anything. Cloudflare lookups
+require both the stored deployment ID and project reference. Mock
+deployments report local state without advancing their simulated run.

@@ -1,6 +1,7 @@
 import type { Agent, AgentContext, AgentLoopState, AgentObservation, AgentTask } from "@/lib/agents/types";
 import type { HostingProviderAdapter } from "@/lib/deployment/adapter";
 import type { DeployableArtifact, DeploymentStatus, ProviderDeploymentHandle, ProviderDeploymentSnapshot } from "@/lib/deployment/types";
+import { readMatchedDeploymentStatus } from "@/lib/deployment/service";
 import { hashWorkspace } from "@/lib/website-coding/source-hash";
 
 const MAX_DEPLOY_ITERATIONS = 10;
@@ -173,12 +174,9 @@ export function createWebsiteDeployerAgent(
           });
           state.handle = handle;
           deps.recordProviderHandle?.(handle);
-          const snapshot = await adapter.getDeploymentStatus(handle).catch(() => ({
-            providerDeploymentId: handle.providerDeploymentId,
-            status: handle.status,
-            url: handle.url,
-            message: null,
-          }));
+          // A submit acknowledgement and a verified status lookup are distinct.
+          // Never replace an unavailable or mismatched lookup with a ready status.
+          const snapshot = await readMatchedDeploymentStatus(adapter, handle);
           state.latestSnapshot = snapshot;
           return handle;
         },
@@ -191,7 +189,7 @@ export function createWebsiteDeployerAgent(
           if (!state.handle) {
             throw new Error("No active deployment handle.");
           }
-          const snapshot = await adapter.getDeploymentStatus(state.handle);
+          const snapshot = await readMatchedDeploymentStatus(adapter, state.handle);
           state.latestSnapshot = snapshot;
           return snapshot;
         },

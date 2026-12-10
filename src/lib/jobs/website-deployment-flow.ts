@@ -13,6 +13,7 @@ import {
   needsDeploymentProviderConfirmation,
 } from "@/lib/data/deployments";
 import {
+  isHttpsDeploymentUrl,
   verifyVersionEligible,
   packageDeployment,
   pollDeploymentUntilTerminal,
@@ -244,15 +245,11 @@ export async function runWebsiteDeployment(
       // Already at terminal; no poll needed.
     } else if (state.handle) {
       updateJob(controller.jobId, { progress: 70, currentStep: "polling deployment status" });
-      const terminal = await pollDeploymentUntilTerminal(adapter, state.handle);
-      state.latestSnapshot = {
-        providerDeploymentId: state.handle.providerDeploymentId,
-        ...terminal,
-      };
+      state.latestSnapshot = await pollDeploymentUntilTerminal(adapter, state.handle);
     }
 
     const finalSnapshot = state.latestSnapshot;
-    if (finalSnapshot?.status === "ready" && finalSnapshot.url &&
+    if (finalSnapshot?.status === "ready" && isHttpsDeploymentUrl(finalSnapshot.url) &&
         (provider === "mock" || (
           state.handle?.providerDeploymentId &&
           state.handle.providerDeploymentId === finalSnapshot.providerDeploymentId
