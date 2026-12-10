@@ -39,3 +39,31 @@ lead should remain unchanged. A verified reply or recorded opt-out also stops
 the sequence. This is persistent and cannot recall an email already being sent.
 Perform the rehearsal with fixture records only; do not connect a real inbox
 or send a message.
+
+### Rehearse recovery into fresh paths
+
+On Node 24, point these commands only at approved, private paths. The target
+and its SQLite sidecars must not exist. The destination filesystem must support
+hard links. Use an encrypted backup location separate from the app volume.
+
+```sh
+node scripts/sqlite-snapshot.mjs backup /private/live/app.sqlite /private/backup/pilot.sqlite
+node scripts/sqlite-snapshot.mjs verify /private/backup/pilot.sqlite
+node scripts/sqlite-snapshot.mjs restore /private/backup/pilot.sqlite /private/rehearsal/app.sqlite
+```
+
+The SQLite backup includes committed WAL changes, passes schema and integrity
+checks before publication, and does not clobber an existing file. It is **not**
+an encrypted archive, a copy of generated website files, or a backup of
+secrets. Do not upload it to GitHub or a public artifact store. For one
+recoverable app checkpoint: pause app/worker writes, take this snapshot and a
+private copy of `WORKSPACES_ROOT`, record their pairing, then resume. Use the
+host's secret manager separately if configuration needs to be recreated.
+
+Start the rehearsal instance with its own restored `DATABASE_PATH` and copied
+`WORKSPACES_ROOT`, outbound integrations disabled, and link access private.
+Confirm a previously recorded lead, offer revision, historical draft and stop
+state before considering failover. Never restore over the running app's path;
+if verification fails, keep the originals and do not switch service traffic.
+After a filesystem error, do not assume a target was published or absent: verify
+it in isolation or choose a fresh target for the next attempt.
