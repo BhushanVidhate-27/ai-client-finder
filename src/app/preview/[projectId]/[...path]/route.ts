@@ -1,3 +1,5 @@
+import { requireAuth, unauthorizedResponse } from "@/lib/auth/http";
+import { privatePreviewResponse } from "@/lib/private-preview-response";
 import { getWebsiteProject } from "@/lib/website-store";
 import { renderPageDocument } from "@/lib/website-render";
 import { readWorkspacePreview } from "@/lib/website-preview";
@@ -32,32 +34,25 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ projectId: string; path: string[] }> },
 ) {
+  if (!await requireAuth(request)) return unauthorizedResponse();
   const { projectId, path: pathSegments } = await params;
 
   const workspacePreview = await readWorkspacePreview(projectId, pathSegments);
   if (workspacePreview) {
-    return new Response(workspacePreview.content, {
-      headers: { "Content-Type": workspacePreview.contentType },
-    });
+    return privatePreviewResponse(workspacePreview.content, workspacePreview.contentType);
   }
 
   const project = getWebsiteProject(projectId);
 
   if (!project) {
-    return new Response(notFoundHtml(false), {
-      status: 404,
-      headers: { "Content-Type": "text/html; charset=utf-8" },
-    });
+    return privatePreviewResponse(notFoundHtml(false), "text/html; charset=utf-8", 404);
   }
 
   const targetPath = "/" + pathSegments.join("/");
   const page = project.pages.find((p) => p.path === targetPath);
 
   if (!page) {
-    return new Response(notFoundHtml(true), {
-      status: 404,
-      headers: { "Content-Type": "text/html; charset=utf-8" },
-    });
+    return privatePreviewResponse(notFoundHtml(true), "text/html; charset=utf-8", 404);
   }
 
   const resolveHref = (path: string) =>
@@ -70,7 +65,5 @@ export async function GET(
     inlineCss: true,
   });
 
-  return new Response(html, {
-    headers: { "Content-Type": "text/html; charset=utf-8" },
-  });
+  return privatePreviewResponse(html, "text/html; charset=utf-8");
 }
