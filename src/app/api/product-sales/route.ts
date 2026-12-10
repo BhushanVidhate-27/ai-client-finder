@@ -17,15 +17,19 @@ export async function POST(request: Request) {
   if (!await requireAuth(request)) return unauthorizedResponse();
   if (!isSameOriginRequest(request)) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   try {
-    const body = await request.json();
-    if (!body || typeof body !== "object") throw new SalesInputError("Invalid request.");
+    const input: unknown = await request.json();
+    if (!input || typeof input !== "object" || Array.isArray(input)) {
+      throw new SalesInputError("Invalid request.");
+    }
+    const body = input as Record<string, unknown>;
     if (body.action === "search") {
-      if (!isSalesMode(body.mode) || typeof body.location !== "string" ||
-          !body.location.trim() || body.location.length > 160 ||
-          !Number.isInteger(body.count) || body.count < 1 || body.count > 60) {
+      const { mode, location, count } = body;
+      if (!isSalesMode(mode) || typeof location !== "string" ||
+          !location.trim() || location.length > 160 ||
+          typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > 60) {
         throw new SalesInputError("Select a sales mode, location and count between 1 and 60.");
       }
-      const leads = await searchPlaces(salesNiches[body.mode], body.location.trim(), body.count);
+      const leads = await searchPlaces(salesNiches[mode], location.trim(), count);
       const candidates = leads.filter(lead => {
         const existing = getLeadByPlaceId(lead.placeId);
         return lead.businessStatus !== "CLOSED_PERMANENTLY" &&
