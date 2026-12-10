@@ -106,3 +106,10 @@ Keep the runner disabled for an unverified or busy inbox, and investigate
 a blocked run privately rather than widening limits or trusting a partial
 scan. Actual mailbox access, delivery bindings, and Gmail indexing were
 not validated by this rehearsal.
+
+In **History**, the **Scheduled follow-up drafts** card shows whether the
+scheduler is enabled, if a run is active or expired, and the last result.
+**Refresh follow-up status** only reloads the snapshot. It does not start
+a worker, change the scheduler flag or send mail. A successful run with no
+new drafts is shown separately from a blocked scan or an unavailable
+status. Keep troubleshooting within the operator logs.

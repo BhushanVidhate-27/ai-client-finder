@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { getDb } from "@/lib/data/db";
+import type { FollowUpRunnerSnapshot } from "@/lib/outreach-safety/follow-up-runner-summary";
 
 export const RUNNER_LEASE_MS = 120_000;
 
@@ -40,7 +41,7 @@ export function finishFollowUpLease(id: string, outcome: "succeeded" | "failed",
   return Number(result.changes) === 1;
 }
 
-export function readFollowUpRunnerState(now = Date.now()) {
+export function readFollowUpRunnerState(now = Date.now()): Omit<FollowUpRunnerSnapshot, "enabled"> {
   const row = getDb().prepare(`SELECT lease_expires_at, started_at,
     last_finished_at, last_outcome, prepared_count FROM followup_runner_state WHERE id = 1`).get() as {
       lease_expires_at: number | null; started_at: number; last_finished_at: number | null;

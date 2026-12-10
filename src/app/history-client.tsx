@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import FollowUpRunnerPanel from "./follow-up-runner-panel";
+import type { FollowUpRunnerSnapshot } from "@/lib/outreach-safety/follow-up-runner-summary";
 import type { FollowUpStatus } from "@/lib/outreach-safety/follow-up-status";
 import { useRouter, useSearchParams } from "next/navigation";
 
@@ -342,7 +344,7 @@ function mapLeadDetail(data: LeadDetailResponse): LeadDetailResponse {
   };
 }
 
-export default function HistoryClient() {
+export default function HistoryClient({ followUpRunnerSnapshot }: { followUpRunnerSnapshot: FollowUpRunnerSnapshot | null }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const leadParam = searchParams.get("lead");
@@ -470,7 +472,7 @@ export default function HistoryClient() {
   return (
     <div className="min-h-screen bg-gray-50">
       <header className="border-b border-gray-200 bg-white">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-4">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-4">
           <h1 className="text-lg font-semibold text-gray-900">
             Campaign &amp; Lead History
           </h1>
@@ -501,6 +503,7 @@ export default function HistoryClient() {
         </div>
       </header>
 
+      <FollowUpRunnerPanel snapshot={followUpRunnerSnapshot} />
       <main className="mx-auto grid max-w-7xl gap-6 px-4 py-6 lg:grid-cols-[300px_1fr]">
         <aside className="rounded-lg border border-gray-200 bg-white p-4">
           <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-500">
