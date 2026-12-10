@@ -30,9 +30,10 @@ export async function POST(request: Request) {
   try {
     const drafts = await runConfiguredGmailFollowUpCycle({
       signal,
-      prepareDrafts: now => prepareDueFollowUpDrafts(now, () => {
+      prepareDrafts: (now, assertReconciled) => prepareDueFollowUpDrafts(now, () => {
         signal.throwIfAborted();
         assertActiveFollowUpLease(leaseId);
+        assertReconciled();
       }),
     });
     count = drafts.length;

@@ -85,3 +85,24 @@ scheduler invocation. Review existing drafts before intervening. Treat
 partial or failed reply reconciliation as blocked, never as “no replies.”
 Keep the runner disabled while testing backup/restore and use mocked Gmail
 for synthetic worker checks.
+
+### Rehearse archived replies without a live mailbox
+
+The runner only obtains OAuth when it has an active sequence. It checks
+verified RFC Message-ID bindings for the initial and delivered follow-up
+messages and includes other verified outbound messages for that same lead.
+It scans Gmail metadata (sender and In-Reply-To headers only) from one day
+before the earliest relevant outbound registration. The query includes
+archived mail and requests Spam/Trash coverage with drafts excluded. See
+[the Gmail API message listing guide](https://developers.google.com/workspace/gmail/api/guides/list-messages)
+and [filter date semantics](https://developers.google.com/workspace/gmail/api/guides/filtering).
+A reply must still match the verified outbound ID and recipient exactly.
+
+With fixture mail, return an archived reply to the first follow-up and
+verify the sequence stops. A second unreplied fixture can produce a draft,
+not a send. A missing binding, changed outbound coverage, failed metadata
+request, runner deadline, or incomplete three-page scan blocks drafting.
+Keep the runner disabled for an unverified or busy inbox, and investigate
+a blocked run privately rather than widening limits or trusting a partial
+scan. Actual mailbox access, delivery bindings, and Gmail indexing were
+not validated by this rehearsal.

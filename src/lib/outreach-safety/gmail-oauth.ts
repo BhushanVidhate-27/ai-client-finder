@@ -1,4 +1,4 @@
-import { runGmailFollowUpCycle } from "./gmail-follow-up-cycle";
+import { runGmailFollowUpCycle, type GmailFollowUpHooks } from "./gmail-follow-up-cycle";
 
 export async function refreshGmailAccessToken(env: NodeJS.ProcessEnv = process.env, fetcher: typeof fetch = fetch): Promise<string> {
   const clientId = env.GMAIL_CLIENT_ID?.trim();
@@ -19,7 +19,7 @@ export async function refreshGmailAccessToken(env: NodeJS.ProcessEnv = process.e
 }
 
 export async function runConfiguredGmailFollowUpCycle(
-  hooks: { signal?: AbortSignal; prepareDrafts?: (now: string) => string[] } = {},
+  hooks: GmailFollowUpHooks = {},
 ): Promise<string[]> {
   const signal = hooks.signal;
   const boundedFetch: typeof fetch = (resource, init) => {
@@ -30,6 +30,7 @@ export async function runConfiguredGmailFollowUpCycle(
       signal: signal && perRequest ? AbortSignal.any([signal, perRequest]) : signal ?? perRequest,
     });
   };
-  const token = await refreshGmailAccessToken(process.env, boundedFetch);
-  return runGmailFollowUpCycle(token, undefined, boundedFetch, hooks);
+  return runGmailFollowUpCycle(
+    () => refreshGmailAccessToken(process.env, boundedFetch), undefined, boundedFetch, hooks,
+  );
 }
