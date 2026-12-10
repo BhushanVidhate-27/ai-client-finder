@@ -27,3 +27,15 @@ backup and the loss-of-volume recovery plan before accepting real leads.
    with synthetic or otherwise authorized data. Confirm outbound cost limits,
    consent/channel policy and provider dashboards. Verifying credential
    presence at step 2 is not a live test.
+
+### Verify lead-level outreach stops
+
+In History, open a synthetic lead with a follow-up sequence. A due step can
+prepare a draft, never send automatically. Verify that a draft appears as
+“Draft prepared” and a recorded delivery appears as “Sent.” Use **Stop
+outreach for this lead**, confirm, and refresh. Future follow-up steps should
+stay cancelled, the controlled send preflight should be blocked, and a second
+lead should remain unchanged. A verified reply or recorded opt-out also stops
+the sequence. This is persistent and cannot recall an email already being sent.
+Perform the rehearsal with fixture records only; do not connect a real inbox
+or send a message.

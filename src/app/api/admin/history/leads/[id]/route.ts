@@ -4,6 +4,7 @@ import {
   getLeadById,
   toLeadView,
 } from "@/lib/data/leads";
+import { getFollowUpStatus } from "@/lib/data/followups";
 import { listCampaignIdsByLeadId } from "@/lib/data/campaigns";
 import { getResearchByLeadId } from "@/lib/data/research";
 import { listWebsiteVersions } from "@/lib/data/websites";
@@ -65,5 +66,6 @@ export async function GET(
     outreachApprovals,
     outreachOptOut,
     outreachSends,
-  });
+    followUpStatus: getFollowUpStatus(id),
+  }, { headers: { "Cache-Control": "private, no-store" } });
 }

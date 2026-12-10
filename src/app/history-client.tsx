@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import type { FollowUpStatus } from "@/lib/outreach-safety/follow-up-status";
 import { useRouter, useSearchParams } from "next/navigation";
 
 interface CampaignSummaryItem {
@@ -130,6 +131,7 @@ interface LeadDetailResponse {
   outreachApprovals: OutreachApprovalItem[];
   outreachOptOut: OutreachOptOutItem | null;
   outreachSends: OutreachSendItem[];
+  followUpStatus: FollowUpStatus;
 }
 
 interface OutreachDraftItem {
@@ -336,6 +338,7 @@ function mapLeadDetail(data: LeadDetailResponse): LeadDetailResponse {
     outreachApprovals: data.outreachApprovals,
     outreachOptOut: data.outreachOptOut ?? null,
     outreachSends: data.outreachSends,
+    followUpStatus: data.followUpStatus,
   };
 }
 
@@ -559,6 +562,10 @@ export default function HistoryClient() {
               outreachApprovals={leadDetail.outreachApprovals}
               outreachOptOut={leadDetail.outreachOptOut}
               outreachSends={leadDetail.outreachSends}
+              followUpStatus={leadDetail.followUpStatus}
+              onOutreachStopped={(status) => setLeadDetail(current =>
+                current?.lead.leadId === leadDetail.lead.leadId ? { ...current, followUpStatus: status } : current
+              )}
             />
           ) : campaignDetail ? (
             <CampaignDetailPane
@@ -707,6 +714,8 @@ function LeadDetailPane({
   outreachApprovals,
   outreachOptOut,
   outreachSends,
+  followUpStatus,
+  onOutreachStopped,
 }: {
   lead: LeadDetailResponse["lead"];
   research: unknown;
@@ -720,6 +729,8 @@ function LeadDetailPane({
   outreachApprovals: OutreachApprovalItem[];
   outreachOptOut: OutreachOptOutItem | null;
   outreachSends: OutreachSendItem[];
+  followUpStatus: FollowUpStatus;
+  onOutreachStopped: (status: FollowUpStatus) => void;
 }) {
   const qualification = lead.qualification;
   const contact = lead.contactDiscovery;
@@ -920,7 +931,10 @@ function LeadDetailPane({
         }
       />
 
+      <FollowUpSection key={lead.leadId} leadId={lead.leadId} status={followUpStatus} onStopped={onOutreachStopped} />
+
       <OutreachSafetySection
+        key={lead.leadId + (followUpStatus.stop ? ":stopped" : ":active")}
         leadId={lead.leadId}
         businessName={lead.businessName}
         contactEmail={lead.contactDiscovery?.email ?? null}
@@ -1223,6 +1237,63 @@ function DeploymentSection({
           ))}
         </ul>
       )}
+    </section>
+  );
+}
+
+function FollowUpSection({ leadId, status, onStopped }: {
+  leadId: string;
+  status: FollowUpStatus;
+  onStopped: (status: FollowUpStatus) => void;
+}) {
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function stop() {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/admin/history/leads/${encodeURIComponent(leadId)}/stop-outreach`, {
+        method: "POST",
+      });
+      if (!response.ok) throw new Error("Could not stop outreach. Try refreshing and checking the state.");
+      onStopped(await response.json() as FollowUpStatus);
+      setConfirm(false);
+    } catch {
+      setError("Could not confirm that outreach was stopped. Refresh and check before trying again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const labels = { scheduled: "Draft scheduled", draft_prepared: "Draft prepared", sent: "Sent", cancelled: "Cancelled" };
+  const reasons = { reply: "Verified reply", opt_out: "Opt-out", cancelled: "Stopped by operator", stopped: "Stopped" };
+  return (
+    <section className="rounded-md border border-gray-200 p-3 space-y-2 text-sm">
+      <h3 className="font-semibold uppercase tracking-wide text-gray-500">Follow-up status</h3>
+      {status.stop ? <p role="status">{reasons[status.stop.reason]} · {formatDate(status.stop.at)}</p>
+        : <p>Scheduled steps prepare drafts for review. They do not send automatically.</p>}
+      {status.steps.length ? (
+        <ul className="space-y-1">
+          {status.steps.map(step => (
+            <li key={step.id}>Day {step.day}: {labels[step.state]} · Due {formatDate(step.dueAt)}</li>
+          ))}
+        </ul>
+      ) : <p className="text-gray-500">No follow-up steps scheduled.</p>}
+      {status.hasMore && <p className="text-gray-500">Showing the latest 20 steps.</p>}
+      {!status.stop && (confirm ? (
+        <div>
+          <p>This blocks new sends and cancels scheduled follow-up steps for this lead. It cannot recall a send already in progress.</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button type="button" className="rounded border border-red-300 px-3 py-2 text-red-700" disabled={busy} onClick={() => void stop()}>
+              {busy ? "Stopping…" : "Confirm stop"}
+            </button>
+            <button type="button" className="rounded border px-3 py-2" disabled={busy} onClick={() => setConfirm(false)}>Keep outreach</button>
+          </div>
+        </div>
+      ) : <button type="button" className="rounded border px-3 py-2" onClick={() => setConfirm(true)}>Stop outreach for this lead</button>)}
+      {error && <p role="alert" className="text-red-700">{error}</p>}
     </section>
   );
 }
