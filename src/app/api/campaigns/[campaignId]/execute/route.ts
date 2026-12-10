@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { getCampaign } from "@/lib/data/campaigns";
-import { listJobsByCampaign, isActiveJobStatus } from "@/lib/data/jobs";
 import { runJob, JobStopped } from "@/lib/jobs/run-job";
 import { requireAuth, unauthorizedResponse } from "@/lib/auth/http";
 import {
@@ -29,17 +28,6 @@ export async function POST(
     return NextResponse.json(
       { error: "Campaign not found." },
       { status: 404 },
-    );
-  }
-
-  const activeJob = listJobsByCampaign(campaignId, 50).some(
-    (job) =>
-      job.type === "campaign_orchestration" && isActiveJobStatus(job.status),
-  );
-  if (activeJob) {
-    return NextResponse.json(
-      { error: `Campaign "${campaignId}" already has an active execution job.` },
-      { status: 409 },
     );
   }
 

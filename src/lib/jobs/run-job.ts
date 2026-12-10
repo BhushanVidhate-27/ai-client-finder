@@ -2,6 +2,7 @@ import {
   createJob,
   ensureJobStateFresh,
   tryTransitionJobStatus,
+  tryStartCampaignExecutionJob,
   type JobType,
 } from "@/lib/data/jobs";
 import { logActivity } from "@/lib/data/activity";
@@ -10,6 +11,7 @@ import {
   registerJobController,
 } from "@/lib/jobs/registry";
 import { JobController, JobStoppedError } from "@/lib/jobs/controller";
+import { CampaignBusyError } from "@/lib/campaign-execution/types";
 
 export interface RunJobInput {
   type: JobType | string;
@@ -41,19 +43,22 @@ export async function runJob<T>(
   // a previous process so stale work is never reported as completed.
   ensureJobStateFresh();
 
-  const job = createJob({
-    type: input.type,
-    campaignId: input.campaignId ?? null,
-    leadId: input.leadId ?? null,
-    metadata: input.metadata ?? {},
-  });
+  const isCampaign = input.type === "campaign_orchestration";
+  const campaignId = input.campaignId;
+  if (isCampaign && !campaignId) throw new Error("Campaign ID required.");
+  const job = isCampaign && campaignId
+    ? tryStartCampaignExecutionJob(campaignId, input.metadata ?? {})
+    : createJob(input);
+  if (!job) throw new CampaignBusyError(campaignId!);
+
   const controller = new JobController(job.id);
   registerJobController(controller);
-  const now = new Date().toISOString();
-  tryTransitionJobStatus(job.id, ["queued"], "running", {
-    startedAt: now,
-    currentStep: "starting",
-  });
+  if (!isCampaign) {
+    tryTransitionJobStatus(job.id, ["queued"], "running", {
+      startedAt: new Date().toISOString(),
+      currentStep: "starting",
+    });
+  }
   logActivity({
     action: "job.started",
     jobId: job.id,
@@ -64,6 +69,7 @@ export async function runJob<T>(
 
   try {
     const result = await work(controller);
+    controller.assertNotStopped();
     tryTransitionJobStatus(job.id, ["running", "paused", "queued"], "completed", {
       progress: 100,
       currentStep: "completed",
@@ -81,7 +87,7 @@ export async function runJob<T>(
     if (error instanceof JobStoppedError) {
       tryTransitionJobStatus(
         job.id,
-        ["running", "paused", "queued"],
+        ["running", "paused", "queued", "stopping"],
         "stopped",
         {
           currentStep: "stopped",
@@ -100,7 +106,7 @@ export async function runJob<T>(
     const message = error instanceof Error ? error.message : "Job failed.";
     tryTransitionJobStatus(
       job.id,
-      ["running", "paused", "queued"],
+      ["running", "paused", "queued", "stopping"],
       "failed",
       {
         currentStep: "failed",

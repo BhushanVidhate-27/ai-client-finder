@@ -113,3 +113,18 @@ scheduler is enabled, if a run is active or expired, and the last result.
 a worker, change the scheduler flag or send mail. A successful run with no
 new drafts is shown separately from a blocked scan or an unavailable
 status. Keep troubleshooting within the operator logs.
+
+### Campaign execution after a restart
+
+The campaign execute endpoint claims a campaign atomically in SQLite. An
+active execution remains exclusive even when buried in job history or
+when another server process opens the same database. A local cooperative
+stop releases the claim only after the current unit settles.
+
+Opening the Jobs page or restarting a process does **not** clear an
+ambiguous campaign run. If a worker disappeared during a deployment, do
+not retry it or change the database manually. Stop the campaign, preserve
+the database and inspect the existing job, deployment record and provider
+receipt before deciding how to recover. A controlled reconciliation flow
+is still needed to release an orphaned active campaign safely. This change
+does not add automatic retries, send email, or verify any live provider.

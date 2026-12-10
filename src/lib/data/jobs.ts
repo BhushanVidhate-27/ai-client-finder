@@ -105,6 +105,41 @@ export function createJob(input: {
   return getJob(id)!;
 }
 
+const ACTIVE_CAMPAIGN_STATES = "('queued', 'running', 'paused', 'stopping')";
+
+/** Claim an execution in one SQLite write, even across independent processes. */
+export function tryStartCampaignExecutionJob(
+  campaignId: string,
+  metadata: Record<string, unknown>,
+): AgentJobRow | null {
+  const db = getDb();
+  const now = new Date().toISOString();
+  const id = randomUUID();
+  const result = db.prepare(
+    `INSERT INTO agent_jobs (
+       id, type, campaign_id, status, progress, current_step, started_at,
+       metadata_json, created_at, updated_at
+     )
+     SELECT ?, 'campaign_orchestration', ?, 'running', 0, 'starting', ?, ?, ?, ?
+     WHERE NOT EXISTS (
+       SELECT 1 FROM agent_jobs WHERE campaign_id = ?
+       AND type = 'campaign_orchestration' AND status IN ${ACTIVE_CAMPAIGN_STATES}
+     )`,
+  ).run(id, campaignId, now, JSON.stringify(metadata), now, now, campaignId);
+  return Number(result.changes) === 1 ? getJob(id)! : null;
+}
+
+export function hasOtherActiveCampaignExecution(
+  campaignId: string,
+  owningJobId: string,
+): boolean {
+  return Boolean(getDb().prepare(
+    `SELECT 1 FROM agent_jobs WHERE campaign_id = ? AND id <> ?
+     AND type = 'campaign_orchestration' AND status IN ${ACTIVE_CAMPAIGN_STATES}
+     LIMIT 1`,
+  ).get(campaignId, owningJobId));
+}
+
 export function getJob(id: string): AgentJobRow | null {
   const row = getDb().prepare("SELECT * FROM agent_jobs WHERE id = ?").get(id);
   return row ? parseStored(row) : null;
@@ -256,37 +291,22 @@ export function tryTransitionJobStatus(
 }
 
 /**
- * Marks jobs left in running/stopping by a previous process as interrupted.
- * Ran at startup / before operating on the job store. Interrupted jobs keep
- * their history (progress, timestamps, metadata) and become eligible for an
- * explicit retry.
+ * Legacy recovery for non-campaign jobs. Starting another server does not
+ * prove a campaign worker is dead or that an external deployment did not run.
+ * Never remove a campaign's durable execution guard through this sweep.
  */
 export function interruptStaleJobs(): number {
-  const db = getDb();
   const now = new Date().toISOString();
-
-  const rows = db
-    .prepare(
-      `SELECT id, type FROM agent_jobs
-       WHERE status IN ('running', 'stopping')
-       ORDER BY created_at`,
-    )
-    .all() as Array<{ id: string; type: string }>;
-
-  if (rows.length === 0) return 0;
-
-  const placeholders = rows.map(() => "?").join(", ");
-  db.prepare(
+  const result = getDb().prepare(
     `UPDATE agent_jobs SET
        status = 'interrupted',
        current_step = 'interrupted',
        stopped_at = ?,
        error = 'Server restarted; job interrupted.',
        updated_at = ?
-     WHERE id IN (${placeholders})`,
-  ).run(now, now, ...rows.map((row) => row.id));
-
-  return rows.length;
+     WHERE status IN ('running', 'stopping') AND type <> 'campaign_orchestration'`,
+  ).run(now, now);
+  return Number(result.changes);
 }
 
 let stateCheckedOnce = false;
