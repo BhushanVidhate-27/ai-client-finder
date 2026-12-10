@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import FollowUpRunnerPanel from "./follow-up-runner-panel";
+import DeploymentProviderCheck from "./deployment-provider-check";
 import type { FollowUpRunnerSnapshot } from "@/lib/outreach-safety/follow-up-runner-summary";
 import type { CampaignExecutionGuard } from "@/lib/data/jobs";
 import type { FollowUpStatus } from "@/lib/outreach-safety/follow-up-status";
@@ -88,16 +89,11 @@ interface CampaignDetailResponse {
 
 interface DeploymentItem {
   id: string;
-  websiteProjectId: string;
-  leadId: string;
-  websiteVersionId: string;
   version: number;
   provider: string;
   status: string;
-  providerDeploymentId: string | null;
+  confirmationRequired: boolean;
   deploymentUrl: string | null;
-  jobId: string | null;
-  artifactHash: string | null;
   failureReason: string | null;
   createdAt: string;
   updatedAt: string;
@@ -569,6 +565,7 @@ export default function HistoryClient({ followUpRunnerSnapshot }: { followUpRunn
               outreachOptOut={leadDetail.outreachOptOut}
               outreachSends={leadDetail.outreachSends}
               followUpStatus={leadDetail.followUpStatus}
+              onRefresh={() => void loadLead(leadDetail.lead.leadId)}
               onOutreachStopped={(status) => setLeadDetail(current =>
                 current?.lead.leadId === leadDetail.lead.leadId ? { ...current, followUpStatus: status } : current
               )}
@@ -742,6 +739,7 @@ function LeadDetailPane({
   outreachSends,
   followUpStatus,
   onOutreachStopped,
+  onRefresh,
 }: {
   lead: LeadDetailResponse["lead"];
   research: unknown;
@@ -757,6 +755,7 @@ function LeadDetailPane({
   outreachSends: OutreachSendItem[];
   followUpStatus: FollowUpStatus;
   onOutreachStopped: (status: FollowUpStatus) => void;
+  onRefresh: () => void;
 }) {
   const qualification = lead.qualification;
   const contact = lead.contactDiscovery;
@@ -947,6 +946,7 @@ function LeadDetailPane({
       <DeploymentSection
         leadId={lead.leadId}
         deployments={deployments}
+        onRefresh={onRefresh}
         hasCurrentVerifiedVersion={
           websiteVersions.some(
             (version) =>
@@ -1061,10 +1061,12 @@ function DeploymentSection({
   leadId,
   deployments,
   hasCurrentVerifiedVersion,
+  onRefresh,
 }: {
   leadId: string;
   deployments: DeploymentItem[];
   hasCurrentVerifiedVersion: boolean;
+  onRefresh: () => void;
 }) {
   const [providers, setProviders] = useState<
     Array<{ id: string; label: string; state: string; supportsCancel: boolean; isMock?: boolean }>
@@ -1106,15 +1108,6 @@ function DeploymentSection({
     };
   }, []);
 
-  // Poll for completion while a deployment is active.
-  useEffect(() => {
-    if (activeCount === 0) return;
-    const timer = window.setInterval(() => {
-      window.location.reload();
-    }, 4000);
-    return () => window.clearInterval(timer);
-  }, [activeCount]);
-
   const deploy = async () => {
     if (!selectedProvider) return;
     setBusy(true);
@@ -1132,7 +1125,7 @@ function DeploymentSection({
       if (!response.ok) {
         setNotice(data.error ?? "Deploy failed.");
       } else {
-        window.location.reload();
+        onRefresh();
       }
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Deploy failed.");
@@ -1149,7 +1142,7 @@ function DeploymentSection({
         `/api/admin/website-projects/${encodeURIComponent(leadId)}/deployments/${deploymentId}/cancel`,
         { method: "POST" },
       );
-      window.location.reload();
+      onRefresh();
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Cancel failed.");
     } finally {
@@ -1202,6 +1195,12 @@ function DeploymentSection({
         </p>
       ) : null}
 
+      {activeCount > 0 ? (
+        <button type="button" onClick={onRefresh}
+          className="mb-2 rounded-md border border-gray-300 px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50">
+          Refresh local deployment records
+        </button>
+      ) : null}
       {deployments.length === 0 ? (
         <p className="text-sm text-gray-500">No deployments for this lead yet.</p>
       ) : (
@@ -1244,7 +1243,7 @@ function DeploymentSection({
                 ) : null}
               </span>
               <span className="flex shrink-0 items-center gap-2">
-                {ACTIVE_DEPLOYMENT_STATUSES.includes(deployment.status) ? (
+                {ACTIVE_DEPLOYMENT_STATUSES.includes(deployment.status) && !deployment.confirmationRequired ? (
                   <button
                     onClick={() => void cancel(deployment.id)}
                     disabled={busy}
@@ -1253,12 +1252,19 @@ function DeploymentSection({
                     Cancel
                   </button>
                 ) : null}
-                {deployment.providerDeploymentId ? (
-                  <span className="max-w-[180px] truncate text-xs text-gray-400">
-                    {deployment.providerDeploymentId}
-                  </span>
-                ) : null}
               </span>
+              {deployment.confirmationRequired ? (
+                <p className="w-full text-xs text-amber-800">
+                  Hosting outcome needs confirmation. Checking does not release this deployment for retry.
+                </p>
+              ) : null}
+              {deployment.provider !== "mock" ? (
+                <DeploymentProviderCheck
+                  key={JSON.stringify([leadId, deployment.id, deployment.updatedAt])}
+                  leadId={leadId}
+                  deploymentId={deployment.id}
+                />
+              ) : null}
             </li>
           ))}
         </ul>

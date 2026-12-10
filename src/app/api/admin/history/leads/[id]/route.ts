@@ -9,7 +9,7 @@ import { listCampaignIdsByLeadId } from "@/lib/data/campaigns";
 import { getResearchByLeadId } from "@/lib/data/research";
 import { listWebsiteVersions } from "@/lib/data/websites";
 import { listJobsByLead } from "@/lib/data/jobs";
-import { listDeploymentRecordsByLead } from "@/lib/data/deployments";
+import { listDeploymentRecordsByLead, needsDeploymentProviderConfirmation } from "@/lib/data/deployments";
 import { listActivity } from "@/lib/data/activity";
 import { requireAuth, unauthorizedResponse } from "@/lib/auth/http";
 import {
@@ -36,7 +36,17 @@ export async function GET(
   const research = getResearchByLeadId(id);
   const versions = listWebsiteVersions(id);
   const jobs = listJobsByLead(id);
-  const deployments = listDeploymentRecordsByLead(id);
+  const deployments = listDeploymentRecordsByLead(id).map((row) => ({
+    id: row.id,
+    provider: row.provider,
+    version: row.version,
+    status: row.status,
+    deploymentUrl: row.deploymentUrl,
+    failureReason: row.failureReason,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    confirmationRequired: needsDeploymentProviderConfirmation(row),
+  }));
 
   const activity = listActivity({
     leadId: id,
