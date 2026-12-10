@@ -1,5 +1,7 @@
 import {
+  CAMPAIGN_HEARTBEAT_MS,
   createJob,
+  renewCampaignHeartbeat,
   ensureJobStateFresh,
   tryTransitionJobStatus,
   tryStartCampaignExecutionJob,
@@ -59,15 +61,23 @@ export async function runJob<T>(
       currentStep: "starting",
     });
   }
-  logActivity({
-    action: "job.started",
-    jobId: job.id,
-    campaignId: input.campaignId ?? null,
-    leadId: input.leadId ?? null,
-    metadata: { type: input.type },
-  });
-
+  const heartbeat = isCampaign ? setInterval(() => {
+    try {
+      renewCampaignHeartbeat(job.id);
+    } catch {
+      // A missed notification is shown as stale. Failure to renew must never
+      // release the running job or retry any side effect.
+    }
+  }, CAMPAIGN_HEARTBEAT_MS) : null;
+  heartbeat?.unref();
   try {
+    logActivity({
+      action: "job.started",
+      jobId: job.id,
+      campaignId: input.campaignId ?? null,
+      leadId: input.leadId ?? null,
+      metadata: { type: input.type },
+    });
     const result = await work(controller);
     controller.assertNotStopped();
     tryTransitionJobStatus(job.id, ["running", "paused", "queued"], "completed", {
@@ -123,6 +133,7 @@ export async function runJob<T>(
     });
     throw error;
   } finally {
+    if (heartbeat) clearInterval(heartbeat);
     clearJobController(job.id);
   }
 }

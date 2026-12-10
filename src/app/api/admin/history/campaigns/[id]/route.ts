@@ -10,6 +10,7 @@ import {
   type LeadView,
 } from "@/lib/data/leads";
 import { listActivity } from "@/lib/data/activity";
+import { getCampaignExecutionGuard } from "@/lib/data/jobs";
 import { requireAuth, unauthorizedResponse } from "@/lib/auth/http";
 
 export async function GET(
@@ -41,5 +42,8 @@ export async function GET(
 
   const activity = listActivity({ campaignId: id, limit: 100 });
 
-  return NextResponse.json({ campaign, leads, activity });
+  return NextResponse.json(
+    { campaign, leads, activity, executionGuard: getCampaignExecutionGuard(id) },
+    { headers: { "Cache-Control": "no-store" } },
+  );
 }

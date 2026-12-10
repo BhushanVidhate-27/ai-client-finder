@@ -447,6 +447,14 @@ const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 14,
+    sql: `
+      ALTER TABLE agent_jobs ADD COLUMN campaign_heartbeat_at INTEGER;
+      CREATE INDEX idx_jobs_campaign_active ON agent_jobs(campaign_id, status)
+        WHERE type = 'campaign_orchestration';
+    `,
+  },
 ];
 
 export function migrate(db: DatabaseSync): void {
@@ -456,27 +464,24 @@ export function migrate(db: DatabaseSync): void {
     );
   `);
 
-  const applied = new Set<number>(
-    (
-      db.prepare("SELECT version FROM migrations").all() as Array<{
-        version: number;
-      }>
-    ).map((row) => Number(row.version)),
-  );
-
-  for (const migration of MIGRATIONS) {
-    if (applied.has(migration.version)) continue;
-    db.exec("BEGIN");
-    try {
+  // Serialize discovery and application of migrations across processes.
+  // A second opener must see the first opener's committed version list.
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const applied = new Set<number>(
+      (db.prepare("SELECT version FROM migrations").all() as Array<{ version: number }>).map(
+        (row) => Number(row.version),
+      ),
+    );
+    for (const migration of MIGRATIONS) {
+      if (applied.has(migration.version)) continue;
       db.exec(migration.sql);
-      db.prepare("INSERT INTO migrations (version) VALUES (?)").run(
-        migration.version,
-      );
-      db.exec("COMMIT");
-    } catch (error) {
-      db.exec("ROLLBACK");
-      throw error;
+      db.prepare("INSERT INTO migrations (version) VALUES (?)").run(migration.version);
     }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
   }
 }
 

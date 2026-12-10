@@ -107,6 +107,38 @@ export function createJob(input: {
 
 const ACTIVE_CAMPAIGN_STATES = "('queued', 'running', 'paused', 'stopping')";
 
+export const CAMPAIGN_HEARTBEAT_MS = 15_000;
+const CAMPAIGN_HEARTBEAT_MAX_AGE_MS = 45_000;
+export type CampaignExecutionGuard = "idle" | "recent_signal" | "needs_review";
+
+/**
+ * Operator visibility only. An expired/missing signal is not proof that an
+ * in-flight deployment stopped, so this never releases a claim.
+ */
+export function getCampaignExecutionGuard(campaignId: string, now = Date.now()): CampaignExecutionGuard {
+  const rows = getDb().prepare(
+    `SELECT campaign_heartbeat_at FROM agent_jobs WHERE campaign_id = ?
+     AND type = 'campaign_orchestration' AND status IN ${ACTIVE_CAMPAIGN_STATES}
+     LIMIT 2`,
+  ).all(campaignId);
+  if (!rows.length) return "idle";
+  const heartbeat = rows[0].campaign_heartbeat_at;
+  if (rows.length !== 1 || typeof heartbeat !== "number" || !Number.isSafeInteger(heartbeat) ||
+      heartbeat < 0 || heartbeat > now || now - heartbeat >= CAMPAIGN_HEARTBEAT_MAX_AGE_MS) {
+    return "needs_review";
+  }
+  return "recent_signal";
+}
+
+export function renewCampaignHeartbeat(jobId: string, now = Date.now()): boolean {
+  return Number(getDb().prepare(
+    `UPDATE agent_jobs SET campaign_heartbeat_at = ? WHERE id = ?
+     AND type = 'campaign_orchestration' AND campaign_heartbeat_at IS NOT NULL
+     AND campaign_heartbeat_at <= ? AND status IN ${ACTIVE_CAMPAIGN_STATES}`,
+  ).run(now, jobId, now).changes) === 1;
+}
+
+
 /** Claim an execution in one SQLite write, even across independent processes. */
 export function tryStartCampaignExecutionJob(
   campaignId: string,
@@ -118,14 +150,14 @@ export function tryStartCampaignExecutionJob(
   const result = db.prepare(
     `INSERT INTO agent_jobs (
        id, type, campaign_id, status, progress, current_step, started_at,
-       metadata_json, created_at, updated_at
+       metadata_json, created_at, updated_at, campaign_heartbeat_at
      )
-     SELECT ?, 'campaign_orchestration', ?, 'running', 0, 'starting', ?, ?, ?, ?
+     SELECT ?, 'campaign_orchestration', ?, 'running', 0, 'starting', ?, ?, ?, ?, ?
      WHERE NOT EXISTS (
        SELECT 1 FROM agent_jobs WHERE campaign_id = ?
        AND type = 'campaign_orchestration' AND status IN ${ACTIVE_CAMPAIGN_STATES}
      )`,
-  ).run(id, campaignId, now, JSON.stringify(metadata), now, now, campaignId);
+  ).run(id, campaignId, now, JSON.stringify(metadata), now, now, Date.now(), campaignId);
   return Number(result.changes) === 1 ? getJob(id)! : null;
 }
 

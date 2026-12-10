@@ -128,3 +128,11 @@ the database and inspect the existing job, deployment record and provider
 receipt before deciding how to recover. A controlled reconciliation flow
 is still needed to release an orphaned active campaign safely. This change
 does not add automatic retries, send email, or verify any live provider.
+
+In **History**, select a campaign and use **Refresh campaign status** to check
+its execution guard. A live worker renews a database signal every 15 seconds.
+A missing signal (including legacy jobs), a signal at least 45 seconds old,
+or multiple active records means **Worker status needs review**. Both recent
+and uncertain records block a second execution. Refreshing status is
+read-only; it never releases the guard, retries work, or contacts a provider.
+A signal is not a deployment receipt or proof a provider call completed.

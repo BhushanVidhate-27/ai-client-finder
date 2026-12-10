@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import FollowUpRunnerPanel from "./follow-up-runner-panel";
 import type { FollowUpRunnerSnapshot } from "@/lib/outreach-safety/follow-up-runner-summary";
+import type { CampaignExecutionGuard } from "@/lib/data/jobs";
 import type { FollowUpStatus } from "@/lib/outreach-safety/follow-up-status";
 import { useRouter, useSearchParams } from "next/navigation";
 
@@ -82,6 +83,7 @@ interface CampaignDetailResponse {
   campaign: CampaignSummaryItem;
   leads: LeadItem[];
   activity: ActivityItem[];
+  executionGuard: CampaignExecutionGuard;
 }
 
 interface DeploymentItem {
@@ -378,7 +380,7 @@ export default function HistoryClient({ followUpRunnerSnapshot }: { followUpRunn
     setLeadDetail(null);
     setError(null);
     try {
-      const response = await fetch(`/api/admin/history/campaigns/${id}`);
+      const response = await fetch(`/api/admin/history/campaigns/${id}`, { cache: "no-store" });
       if (!response.ok) {
         throw new Error("Failed to load campaign.");
       }
@@ -387,6 +389,7 @@ export default function HistoryClient({ followUpRunnerSnapshot }: { followUpRunn
         campaign: data.campaign,
         leads: data.leads.map((lead) => fromCampaignLeadView(lead)),
         activity: data.activity.map((item) => fromActivityRow(item)),
+        executionGuard: data.executionGuard,
       });
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Load failed.");
@@ -575,6 +578,8 @@ export default function HistoryClient({ followUpRunnerSnapshot }: { followUpRunn
               campaign={campaignDetail.campaign}
               leads={campaignDetail.leads}
               activity={campaignDetail.activity}
+              executionGuard={campaignDetail.executionGuard}
+              onRefresh={() => { void loadCampaign(campaignDetail.campaign.id); }}
               onSelectLead={(id) => {
                 void loadLead(id);
               }}
@@ -597,11 +602,15 @@ function CampaignDetailPane({
   campaign,
   leads,
   activity,
+  executionGuard,
+  onRefresh,
   onSelectLead,
 }: {
   campaign: CampaignSummaryItem;
   leads: LeadItem[];
   activity: ActivityItem[];
+  executionGuard: CampaignExecutionGuard;
+  onRefresh: () => void;
   onSelectLead: (id: string) => void;
 }) {
   return (
@@ -624,6 +633,20 @@ function CampaignDetailPane({
           <span>Created: {formatDate(campaign.createdAt)}</span>
         </div>
       </div>
+
+      <section aria-label="Campaign execution guard" className="rounded-lg border border-gray-200 p-4">
+        <h3 className="text-sm font-semibold text-gray-900">Campaign execution</h3>
+        <p className="mt-1 text-sm text-gray-700">
+          {executionGuard === "recent_signal"
+            ? "Recent worker signal. Another run is blocked."
+            : executionGuard === "needs_review"
+              ? "Worker status needs review. Another run is blocked until existing work is reconciled."
+              : "No active execution is holding this campaign."}
+        </p>
+        <button type="button" onClick={onRefresh} className="mt-2 text-sm font-medium text-blue-700">
+          Refresh campaign status
+        </button>
+      </section>
 
       <div>
         <h3 className="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-500">
