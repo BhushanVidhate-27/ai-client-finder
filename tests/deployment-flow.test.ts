@@ -4,6 +4,7 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,13 +20,21 @@ import { MockProviderAdapter } from "@/lib/deployment/providers/mock";
 import { writeWorkspaceFiles } from "@/lib/website-coding/workspace";
 import { getCurrentWebsiteVersion } from "@/lib/data/websites";
 import {
+  claimDeploymentSubmission,
+  DeploymentReconciliationRequired,
   getDeploymentRecord,
+  markDeploymentCancelled,
+  markDeploymentFailed,
   listDeploymentRecordsByLead,
 } from "@/lib/data/deployments";
 import { DeploymentIneligibleError } from "@/lib/deployment/errors";
 import { makeLead, makeResearch } from "./helpers";
 import type { ContactDiscovery } from "@/lib/contact-discovery";
 import type { Agent } from "@/lib/agents/types";
+import type { HostingProviderAdapter } from "@/lib/deployment/adapter";
+import { createSessionToken, SESSION_COOKIE_NAME } from "@/lib/auth/session";
+import { POST as cancelRoute } from "@/app/api/admin/website-projects/[leadId]/deployments/[deploymentId]/cancel/route";
+import { GET as statusRoute } from "@/app/api/admin/website-projects/[leadId]/deployments/[deploymentId]/status/route";
 import { createWebsiteDeployerAgent } from "@/lib/website-deployer/agent";
 
 function testContact(): ContactDiscovery {
@@ -98,6 +107,7 @@ beforeEach(() => {
 afterEach(() => {
   rmSync(tmpRoot, { recursive: true, force: true });
   delete process.env.WORKSPACES_ROOT;
+  vi.unstubAllGlobals();
 });
 
 async function seedCurrentVersion(placeId: string, businessName = "Deploy Co") {
@@ -331,5 +341,121 @@ describe("Deployment flow (Step 13) — eligibility and end-to-end", () => {
       DeploymentIneligibleError,
     );
     expect(listDeploymentRecordsByLead(lead.placeId)).toHaveLength(0);
+  });
+});
+function inertRealAdapter(overrides: Partial<HostingProviderAdapter> = {}): HostingProviderAdapter {
+  return {
+    providerId: "vercel",
+    providerLabel: "Synthetic hosting adapter",
+    supportsCancel: true,
+    isMock: false,
+    async validateConnection() { return { state: "connected", message: null }; },
+    async deploy() { throw new Error("Unexpected fixture submit"); },
+    async getDeploymentStatus() { throw new Error("Unexpected fixture status"); },
+    async cancelDeployment() { throw new Error("Unexpected fixture cancel"); },
+    async getDeploymentUrl() { return null; },
+    ...overrides,
+  };
+}
+
+describe("conservative deployment reconciliation", () => {
+  it("retains the submission claim when a provider reply is lost", async () => {
+    const { lead } = await seedCurrentVersion("lost-submit-ack-fixture");
+    const submit = vi.fn(async () => {
+      const persisted = listDeploymentRecordsByLead(lead.placeId)[0];
+      expect(persisted.status).toBe("uploading");
+      expect(persisted.metadata.submissionAttempted).toBe(1);
+      throw new Error("synthetic provider transport failed");
+    });
+    const adapter = inertRealAdapter({ deploy: submit });
+    const registry = createDeploymentRegistry({}, { vercel: adapter });
+    const attempt = (job: string) => runWebsiteDeployment({
+      leadId: lead.placeId, provider: "vercel", controller: new JobController(job),
+    }, { registry });
+    await expect(attempt("submit-fixture")).rejects.toBeInstanceOf(DeploymentReconciliationRequired);
+    const record = listDeploymentRecordsByLead(lead.placeId)[0];
+    expect(record).toMatchObject({
+      status: "uploading",
+      providerDeploymentId: null,
+      metadata: { submissionAttempted: 1, reviewRequired: true },
+    });
+    expect(record.failureReason).toMatch(/reconciliation/);
+    expect(() => claimDeploymentSubmission(record.id)).toThrow(DeploymentReconciliationRequired);
+    expect(() => markDeploymentFailed(record.id, "local failure")).toThrow(DeploymentReconciliationRequired);
+    expect(() => markDeploymentCancelled(record.id)).toThrow(DeploymentReconciliationRequired);
+    await expect(attempt("duplicate-fixture")).rejects.toBeInstanceOf(DeploymentReconciliationRequired);
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(listDeploymentRecordsByLead(lead.placeId)).toHaveLength(1);
+
+    const token = await createSessionToken("operator");
+    const request = new Request("http://fixture.test", {
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${token}` },
+    });
+    const params = { params: Promise.resolve({ leadId: lead.placeId, deploymentId: record.id }) };
+    const unexpected = vi.fn(() => { throw new Error("Unexpected external request"); });
+    vi.stubGlobal("fetch", unexpected);
+    const cancelled = await cancelRoute(request, params);
+    expect(cancelled.status).toBe(409);
+    expect(await cancelled.json()).toMatchObject({ requiresReview: true });
+    const wrongLead = { params: Promise.resolve({ leadId: "different", deploymentId: record.id }) };
+    expect((await cancelRoute(request, wrongLead)).status).toBe(404);
+    expect((await statusRoute(request, wrongLead)).status).toBe(404);
+    expect((await (await statusRoute(request, params)).json())).toMatchObject({
+      status: "uploading", confirmationRequired: true, providerStatus: null,
+    });
+    expect(unexpected).not.toHaveBeenCalled();
+    expect(getDeploymentRecord(record.id)).toEqual(record);
+  });
+
+  it("persists a provider handle before polling and refuses a mismatched ready receipt", async () => {
+    const { lead } = await seedCurrentVersion("mismatched-receipt-fixture");
+    const handle = {
+      providerDeploymentId: "fixture-run-a",
+      providerRef: "fixture-project",
+      status: "uploading" as const,
+      url: null,
+    };
+    const status = vi.fn(async () => {
+      const row = listDeploymentRecordsByLead(lead.placeId)[0];
+      expect(row.providerDeploymentId).toBe("fixture-run-a");
+      expect(row.metadata.providerRef).toBe("fixture-project");
+      return {
+        providerDeploymentId: "different-run",
+        status: "ready" as const,
+        url: "https://other-fixture.example.test",
+        message: null,
+      };
+    });
+    const registry = createDeploymentRegistry({}, { vercel: inertRealAdapter({
+      async deploy() { return handle; },
+      getDeploymentStatus: status,
+    }) });
+    await expect(runWebsiteDeployment({
+      leadId: lead.placeId, provider: "vercel", controller: new JobController("bad-receipt"),
+    }, { registry })).rejects.toBeInstanceOf(DeploymentReconciliationRequired);
+    expect(status).toHaveBeenCalled();
+    expect(listDeploymentRecordsByLead(lead.placeId)[0]).toMatchObject({
+      providerDeploymentId: "fixture-run-a", deploymentUrl: null, status: "uploading",
+    });
+  });
+
+  it("settles a matching, ready provider response without relaxing the submit fence", async () => {
+    const { lead } = await seedCurrentVersion("matching-receipt-fixture");
+    const ready = {
+      providerDeploymentId: "fixture-run-b",
+      status: "ready" as const,
+      url: "https://fixture.example.test",
+      message: null,
+    };
+    const submit = vi.fn(async () => ready);
+    const registry = createDeploymentRegistry({}, { vercel: inertRealAdapter({
+      deploy: submit, async getDeploymentStatus() { return ready; },
+    }) });
+    const result = await runWebsiteDeployment({
+      leadId: lead.placeId, provider: "vercel", controller: new JobController("good-receipt"),
+    }, { registry });
+    expect(result).toMatchObject({ status: "ready", providerDeploymentId: "fixture-run-b" });
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(() => claimDeploymentSubmission(result.deploymentId)).toThrow(DeploymentReconciliationRequired);
   });
 });

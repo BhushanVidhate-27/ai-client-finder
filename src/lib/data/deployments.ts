@@ -47,6 +47,35 @@ export interface DeploymentRecord {
   updatedAt: string;
 }
 
+/**
+ * Once a real provider could have received work, local failure/stop does not
+ * establish a safe terminal state. Legacy active rows get the same protection.
+ */
+export function needsDeploymentProviderConfirmation(
+  record: Pick<DeploymentRecord, "provider" | "status">,
+): boolean {
+  return record.provider !== "mock" &&
+    ["uploading", "building", "deploying"].includes(record.status);
+}
+
+export class DeploymentReconciliationRequired extends Error {
+  constructor() {
+    super("Provider outcome needs reconciliation before cancelling or retrying this deployment.");
+    this.name = "DeploymentReconciliationRequired";
+  }
+}
+
+/** Permanently fence this record's submit tool before attempting the provider call. */
+export function claimDeploymentSubmission(deploymentId: string): void {
+  const result = getDb().prepare(
+    `UPDATE deployments
+     SET metadata_json = json_set(metadata_json, '$.submissionAttempted', 1), updated_at = ?
+     WHERE id = ? AND provider <> 'mock' AND status = 'uploading'
+       AND COALESCE(json_extract(metadata_json, '$.submissionAttempted'), 0) = 0`,
+  ).run(new Date().toISOString(), deploymentId);
+  if (Number(result.changes) !== 1) throw new DeploymentReconciliationRequired();
+}
+
 export interface DeploymentRecordPatch {
   status?: DeploymentStatus;
   providerDeploymentId?: string | null;
@@ -198,6 +227,7 @@ export function createDeploymentRecord(input: {
     const db = getDb();
     const existing = getActiveDeploymentForProject(input.websiteProjectId);
     if (existing) {
+      if (needsDeploymentProviderConfirmation(existing)) throw new DeploymentReconciliationRequired();
       throw new Error(
         `A deployment for this website project is already active (${existing.id}).`,
       );
@@ -250,6 +280,10 @@ export function updateDeploymentRecord(
     const to = patch.status ? patch.status : from;
     if (patch.status && !isLegalDeploymentTransition(from, patch.status)) {
       throw new DeploymentTransitionError(from, patch.status);
+    }
+
+    if ((to === "failed" || to === "cancelled") && needsDeploymentProviderConfirmation(parseRow(row))) {
+      throw new DeploymentReconciliationRequired();
     }
 
     const sets: string[] = [];

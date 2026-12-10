@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getLeadById } from "@/lib/data/leads";
 import { getWebsiteProjectRecordByLeadId } from "@/lib/data/websites";
-import { listDeploymentRecordsByProject } from "@/lib/data/deployments";
+import { DeploymentReconciliationRequired, listDeploymentRecordsByProject } from "@/lib/data/deployments";
 import { runJob } from "@/lib/jobs/run-job";
 import { runWebsiteDeployment } from "@/lib/jobs/website-deployment-flow";
 import { requireAuth, unauthorizedResponse } from "@/lib/auth/http";
@@ -54,6 +54,9 @@ export async function POST(
 
     return NextResponse.json({ deployment: outcome.result });
   } catch (error) {
+    if (error instanceof DeploymentReconciliationRequired) {
+      return NextResponse.json({ error: error.message, requiresReview: true }, { status: 409 });
+    }
     const message = error instanceof Error ? error.message : "Deployment failed.";
     // JobStopped is thrown by runJob on stop — return 200 so the UI knows
     // it was intentionally stopped, not an error.

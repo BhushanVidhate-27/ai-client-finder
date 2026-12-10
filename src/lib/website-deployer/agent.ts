@@ -47,6 +47,9 @@ function makeTask(): AgentTask {
 export interface DeployerAgentDeps {
   adapter: HostingProviderAdapter;
   state: DeployerAgentState;
+  version?: number;
+  beforeSubmit?: () => void;
+  recordProviderHandle?: (handle: ProviderDeploymentHandle) => void;
 }
 
 export function createWebsiteDeployerAgent(
@@ -162,12 +165,14 @@ export function createWebsiteDeployerAgent(
           "Sends the verified artifact to the provider and returns a deployment handle.",
         permission: "deploy",
         async execute(): Promise<ProviderDeploymentHandle> {
+          deps.beforeSubmit?.();
           const handle = await adapter.deploy({
             artifact: state.artifact,
             websiteProjectId: state.websiteProjectId,
-            version: 1,
+            version: deps.version ?? 1,
           });
           state.handle = handle;
+          deps.recordProviderHandle?.(handle);
           const snapshot = await adapter.getDeploymentStatus(handle).catch(() => ({
             providerDeploymentId: handle.providerDeploymentId,
             status: handle.status,

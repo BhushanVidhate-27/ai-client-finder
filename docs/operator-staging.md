@@ -136,3 +136,20 @@ or multiple active records means **Worker status needs review**. Both recent
 and uncertain records block a second execution. Refreshing status is
 read-only; it never releases the guard, retries work, or contacts a provider.
 A signal is not a deployment receipt or proof a provider call completed.
+
+### Unconfirmed website submissions
+
+Once a non-mock deployment reaches upload, local timeout, interruption
+or cancellation is not evidence the provider rejected the submission.
+The existing record holds the site's deployment slot and blocks another
+submit. The app records the provider run ID as soon as it receives one,
+before querying status. Only a matching ready receipt with a published URL
+completes the normal flow. A rejected connection before upload can still
+settle without holding the site.
+
+If History says provider reconciliation is required, inspect the exact
+existing attempt and provider receipt; do not start a replacement or
+edit the database. The read-only status route requires a known run ID to
+check the provider. No run ID means the app cannot verify whether the
+provider accepted it. This slice adds a hold, not a manual mechanism
+to adopt an existing deployment or release a verified abandoned attempt.
