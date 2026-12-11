@@ -52,21 +52,39 @@ node scripts/sqlite-snapshot.mjs verify /private/backup/pilot.sqlite
 node scripts/sqlite-snapshot.mjs restore /private/backup/pilot.sqlite /private/rehearsal/app.sqlite
 ```
 
-The SQLite backup includes committed WAL changes, passes schema and integrity
-checks before publication, and does not clobber an existing file. It is **not**
-an encrypted archive, a copy of generated website files, or a backup of
-secrets. Do not upload it to GitHub or a public artifact store. For one
-recoverable app checkpoint: pause app/worker writes, take this snapshot and a
-private copy of `WORKSPACES_ROOT`, record their pairing, then resume. Use the
-host's secret manager separately if configuration needs to be recreated.
+The SQLite-only command captures committed WAL changes without clobbering
+a target. For full preview recovery use the paired bundle below instead.
 
-Start the rehearsal instance with its own restored `DATABASE_PATH` and copied
-`WORKSPACES_ROOT`, outbound integrations disabled, and link access private.
-Confirm a previously recorded lead, offer revision, historical draft and stop
-state before considering failover. Never restore over the running app's path;
-if verification fails, keep the originals and do not switch service traffic.
-After a filesystem error, do not assume a target was published or absent: verify
-it in isolation or choose a fresh target for the next attempt.
+Stop all app and worker writes before taking a paired checkpoint. Verify
+that `WORKSPACES_ROOT` is the dedicated generated-website directory, not
+the database's parent. Use an encrypted private backup volume and a fresh
+target directory whose parent already exists. Do not back up configuration
+secrets in the bundle. On Node 24:
+
+```sh
+node scripts/recovery-bundle.mjs backup /private/live/app.sqlite /private/live/workspaces /private/backup/pilot
+node scripts/recovery-bundle.mjs verify /private/backup/pilot
+node scripts/recovery-bundle.mjs restore /private/backup/pilot /private/rehearsal/pilot
+```
+
+The bundle checks SQLite integrity and verifies a digest for every workspace
+file, plus an index for each previously verified workspace-backed preview.
+It refuses symlinks, multiply linked files, unexpected top-level files and
+existing targets. The manifest detects accidental changes; it does not
+encrypt or authenticate an untrusted backup. Keep both the bundle and its
+temporary/partial outputs private. An interrupted backup may leave a new
+partial directory. Never use it without a successful verification; retry
+into a new location.
+
+Start the rehearsal instance with `DATABASE_PATH` set to the restored
+`app.sqlite` and `WORKSPACES_ROOT` to its `workspaces` directory,
+with outbound integrations disabled and link access private. Confirm a
+previously recorded lead, offer revision, historical draft and stop state.
+Open a restored preview signed in, check its styling and interaction, and
+confirm its direct assets are denied signed out. Never start the app on the
+verified backup itself or restore over a running instance. Once the
+rehearsal starts writing, its copy no longer matches the backup manifest.
+Use the host's secret manager separately for configuration.
 
 ### Check the draft-only follow-up worker
 
