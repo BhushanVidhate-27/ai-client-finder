@@ -22,6 +22,11 @@ describe("draft-only product acquisition", () => {
     expect(b.leadId).toBe(a.leadId);
     expect(listSalesDrafts()).toHaveLength(2);
     expect(b.body).toContain("referral partnership");
+    for (const draft of [a, b]) {
+      expect(draft.subject).toContain("Print Fast pilot");
+      expect(draft.body).toContain("Print Fast");
+      expect(draft.body).not.toMatch(/Razorpay|lifetime|production.ready|₹/i);
+    }
     expect(getLeadByPlaceId(input.placeId)?.qualification?.qualified).toBe(false);
     expect(getDb().prepare("SELECT COUNT(*) AS n FROM outreach_sends").get()?.n).toBe(0);
   });

@@ -547,7 +547,7 @@ export default function AppHome() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <Link href="/product-sales" className="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 border border-gray-200 rounded-lg">Product sales</Link>
+            <Link href="/product-sales" className="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 border border-gray-200 rounded-lg">Print Fast sales</Link>
             <a
               href="/agents"
               className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-gray-700 bg-gray-50 rounded-lg hover:bg-gray-100 border border-gray-200 transition-colors"

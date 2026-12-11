@@ -100,11 +100,11 @@ export default function ProductSalesClient({ initialDrafts, initialOffers }: { i
 
   return <main className="min-h-screen bg-zinc-950 text-zinc-100 px-4 py-8">
     <div className="mx-auto max-w-5xl space-y-8">
-      <Link href="/" className="text-sm text-zinc-300 underline">Back to website sales</Link>
-      <header><p className="text-sm text-red-400">Draft-only workspace</p><h1 className="text-3xl font-semibold mt-2">Product sales</h1><p className="text-zinc-300 mt-2">Find potential shops and distribution partners. Research candidates and prepare individual drafts without automatic messaging.</p></header>
+      <Link href="/" className="text-sm text-zinc-300 underline">Go to Website Rebuild leads</Link>
+      <header><p className="text-sm text-red-400">Draft-only workspace</p><h1 className="text-3xl font-semibold mt-2">Print Fast sales</h1><p className="text-zinc-300 mt-2">Find print shops for the pilot or printer dealers for potential partnerships. Verify each business and prepare a draft; nothing is sent automatically.</p></header>
       <section className="rounded-lg border border-zinc-800 p-4">
         <label>Offer <select className={inputStyle} value={selectedOfferId} disabled={busy} onChange={e => selectOffer(e.target.value)}>
-          <option value="">Print shop and dealer presets</option>
+          <option value="">Print Fast pilot presets</option>
           {offers.map(offer => <option key={offer.id} value={offer.id}>{offer.name} (v{offer.revision})</option>)}
         </select></label>
         <details className="mt-3">
@@ -116,14 +116,14 @@ export default function ProductSalesClient({ initialDrafts, initialOffers }: { i
               <option value="direct">Direct sales</option><option value="partner">Partner referral</option>
             </select></label>
             <label className="block">Offer description for drafts<input className={inputStyle} required maxLength={500} value={note} onChange={e => setNote(e.target.value)} /></label>
-            <p className="text-sm text-zinc-400">Use only confirmed facts. Old drafts keep their original offer wording.</p>
+            <p className="text-sm text-zinc-400">Confirm pilot availability, pricing, and payment features before making any promise. Old drafts keep their original wording.</p>
             <button type="submit" className={actionStyle} disabled={busy}>{currentOffer ? "Save a new revision" : "Save reusable offer"}</button>
           </form>
         </details>
       </section>
       <form onSubmit={search} className="grid gap-4 rounded-lg border border-zinc-800 p-4 sm:grid-cols-2">
         {!currentOffer && <label>Sales mode<select className={inputStyle} value={mode} disabled={busy} onChange={e => {setMode(e.target.value as SalesMode); setCandidates([]); setSelected(null); setConfirmed(false);}}>
-          <option value="print_shop">Printing shops</option><option value="printer_dealer">Printer dealer partnerships</option>
+          <option value="print_shop">Print Fast pilot for print shops</option><option value="printer_dealer">Print Fast dealer partnerships</option>
         </select></label>}
         <label>Location<input className={inputStyle} value={location} onChange={e => setLocation(e.target.value)} required maxLength={160} disabled={busy} placeholder="Pune, India" /></label>
         <label>Candidate limit<input className={inputStyle} type="number" min={1} max={60} value={count} onChange={e => setCount(Number(e.target.value))} required disabled={busy} /></label>

@@ -1,6 +1,6 @@
-# Print Automation sales pilot
+# Print Fast sales pilot
 
-Open Product sales from the authenticated home screen. This isolated draft-only workflow searches for printing shops or printer/copier dealers. The search respects GOOGLE_PLACES_MAX_PAGES and does not claim search matches are qualified prospects.
+Open **Print Fast sales** from the authenticated home screen. For **Website Rebuild**, stay on the home lead-search flow to qualify businesses and prepare rebuild previews. Keep the Print Fast pilot separate from website-rebuild prospecting and from Mapple. This isolated draft-only workflow searches for printing shops or printer/copier dealers. The search respects GOOGLE_PLACES_MAX_PAGES and does not claim search matches are qualified prospects.
 
 Independently verify a business and its relevance, then enter its verified name and verification source. Do not persist raw provider search results in this workflow; follow the applicable provider terms for any use of data. Save one draft per canonical lead and mode. Drafts are deliberately separate from the website transport pipeline, use no website-version claims and cannot initiate delivery. The do-not-contact action records the existing shared lead opt-out and cancels pending followups.
 
