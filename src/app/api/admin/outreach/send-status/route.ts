@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getOutreachSequenceStop } from "@/lib/data/followups";
 import { getLeadById } from "@/lib/data/leads";
 import {
   getOutreachDraft,
@@ -112,18 +113,22 @@ export async function GET(request: Request) {
 
   const currentVersion = getCurrentWebsiteVersion(prospectId);
   const alreadySent = agent8.idempotency.alreadyProcessed;
+  const stopped = getOutreachSequenceStop(prospectId) !== null;
   const ready =
+    !stopped &&
     agent8.decision === "SEND" &&
     agent10.decision === "TRANSPORT_READY" &&
     !alreadySent;
   const blockedReason =
-    agent8.decision !== "SEND"
-      ? agent8.reason
-      : agent10.decision !== "TRANSPORT_READY"
-        ? agent10.reason
-        : alreadySent
-          ? "This exact outreach was already sent or is being sent."
-          : null;
+    stopped
+      ? "Outreach has been stopped for this lead."
+      : agent8.decision !== "SEND"
+        ? agent8.reason
+        : agent10.decision !== "TRANSPORT_READY"
+          ? agent10.reason
+          : alreadySent
+            ? "This exact outreach was already sent or is being sent."
+            : null;
 
   // Presentation-only adaptation of the agents' check arrays (the core agents
   // are NOT modified):
@@ -139,6 +144,7 @@ export async function GET(request: Request) {
   //   detail strings can read as failures ("Approval is not bound to this
   //   prospect.") on gates that actually passed.
   const gates = [
+    { id: "outreach.sequence_open", label: "Outreach not stopped", passed: !stopped },
     ...agent8.checks
       .filter((c) => c.id !== "authorized")
       .map((c) => ({

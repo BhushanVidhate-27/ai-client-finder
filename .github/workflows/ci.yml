@@ -1,0 +1,62 @@
+name: Regression checks
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+      - name: Rehearse the production pilot with synthetic data
+        run: node scripts/pilot-smoke.mjs
+      - name: Build and check the private single-process staging container
+        run: |
+          set -euo pipefail
+          docker build --tag acf-fixture .
+          fixture="$(mktemp -d)"
+          mkdir "$fixture/workspaces"
+          sudo chown -R 1000:1000 "$fixture"
+          cleanup() {
+            status=$?
+            if [ "$status" -ne 0 ]; then
+              docker inspect --format '{{.State.Status}} / {{.State.ExitCode}}' acf-fixture || true
+              docker logs --tail 40 acf-fixture || true
+            fi
+            docker rm -f acf-fixture >/dev/null 2>&1 || true
+            sudo rm -rf "$fixture"
+            exit "$status"
+          }
+          trap cleanup EXIT
+          docker run -d --name acf-fixture -p 127.0.0.1:3021:3000 \
+            --mount "type=bind,src=$fixture,dst=/private" \
+            -e DATABASE_PATH=/private/app.sqlite -e WORKSPACES_ROOT=/private/workspaces \
+            -e ADMIN_USERNAME=fixture -e ADMIN_PASSWORD=synthetic-fixture-only \
+            -e SESSION_SECRET=synthetic-container-fixture-secret-only -e ACF_PILOT_OFFLINE=1 acf-fixture
+          # Docker can briefly accept the socket before the Node process binds.
+          ready=false
+          for i in $(seq 1 25); do
+            if curl --silent --connect-timeout 1 --max-time 2 \
+              -D "$RUNNER_TEMP/acf-headers" -o /dev/null http://127.0.0.1:3021/api/product-sales; then
+              ready=true
+              break
+            fi
+            test "$(docker inspect --format '{{.State.Running}}' acf-fixture)" = true
+            sleep 1
+          done
+          test "$ready" = true
+          grep -Eiq '^HTTP/1.[01] 401' "$RUNNER_TEMP/acf-headers"
+          grep -Eiq '^cache-control: private, no-store' "$RUNNER_TEMP/acf-headers"
+          test "$(docker exec acf-fixture id -u)" = 1000

@@ -5,8 +5,7 @@ import type {
 } from "@/lib/website-opportunity";
 import { classifyLeads } from "@/lib/website-opportunity";
 
-const GEMINI_URL =
-  "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent";
+import { callGemini } from "@/lib/gemini";
 
 export interface LeadQualification {
   opportunityScore: number;
@@ -27,10 +26,6 @@ export interface LeadQualification {
 }
 
 export type QualifiedLead = Lead & { qualification: LeadQualification };
-
-type GeminiResponse = {
-  candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-};
 
 type ModelQualification = {
   placeId?: unknown;
@@ -235,13 +230,19 @@ export async function qualifyLeads(
   leads: Lead[],
   options?: QualifyLeadsOptions,
 ): Promise<QualifiedLead[]> {
+  if (leads.length === 0) return [];
+
   const assessments =
     options?.websiteAssessments ?? (await classifyLeads(leads));
 
   const attach = (lead: Lead, qualification: LeadQualification): QualifiedLead => ({
     ...lead,
     qualification: finalizeLeadQualification(
-      qualification,
+      lead.businessStatus === "CLOSED_PERMANENTLY" || lead.businessStatus === "CLOSED_TEMPORARILY"
+        ? { ...qualification, qualified: false, opportunityScore: 0, reason: "Excluded: business is reported closed by Google Places." }
+        : qualification.qualified && qualification.opportunityScore < 60
+          ? { ...qualification, qualified: false, reason: "Excluded: opportunity score below qualification threshold." }
+          : qualification,
       assessments.get(lead.placeId) ?? null,
     ),
   });
@@ -259,33 +260,24 @@ export async function qualifyLeads(
   }
 
   try {
-    const response = await fetch(GEMINI_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: buildPrompt(niche, location, leads, assessments) }] }],
-        generationConfig: { responseMimeType: "application/json", responseSchema: qualificationSchema, temperature: 0.2 },
-      }),
-      signal: AbortSignal.timeout(30 * 1000),
-    });
-    if (!response.ok) throw new Error(`Gemini returned ${response.status}.`);
-
-    const data: GeminiResponse = await response.json();
-    const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!text) throw new Error("Gemini returned no qualification data.");
-
-    const parsed: unknown = JSON.parse(text);
+    const parsed = await callGemini(buildPrompt(niche, location, leads, assessments), qualificationSchema, { temperature: 0.2 });
     if (!parsed || typeof parsed !== "object" || !Array.isArray((parsed as { qualifications?: unknown }).qualifications)) {
       throw new Error("Gemini returned an invalid qualification response.");
     }
 
     const results = new Map<string, LeadQualification>();
+    const duplicateIds = new Set<string>();
+    const seenIds = new Set<string>();
     for (const item of (parsed as { qualifications: ModelQualification[] }).qualifications) {
-      if (typeof item.placeId === "string") {
+      if (item && typeof item === "object" && typeof item.placeId === "string") {
+        if (seenIds.has(item.placeId)) duplicateIds.add(item.placeId);
+        seenIds.add(item.placeId);
         const qualification = parseQualification(item);
         if (qualification) results.set(item.placeId, qualification);
       }
     }
+
+    for (const id of duplicateIds) results.delete(id);
 
     return leads.map((lead) =>
       attach(

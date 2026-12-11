@@ -13,12 +13,18 @@ export function getDb(): DatabaseSync {
     path.join(process.cwd(), "data", "app.sqlite");
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 
-  db = new DatabaseSync(dbPath);
-  db.exec("PRAGMA journal_mode = WAL;");
-  db.exec("PRAGMA foreign_keys = ON;");
-  migrate(db);
-
-  return db;
+  const opened = new DatabaseSync(dbPath);
+  try {
+    opened.exec("PRAGMA busy_timeout = 3000;");
+    opened.exec("PRAGMA journal_mode = WAL;");
+    opened.exec("PRAGMA foreign_keys = ON;");
+    migrate(opened);
+    db = opened;
+    return opened;
+  } catch (error) {
+    opened.close();
+    throw error;
+  }
 }
 
 export function withTransaction<T>(fn: () => T): T {

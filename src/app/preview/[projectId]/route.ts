@@ -1,3 +1,5 @@
+import { requireAuth, unauthorizedResponse } from "@/lib/auth/http";
+import { privatePreviewResponse } from "@/lib/private-preview-response";
 import { getWebsiteProject } from "@/lib/website-store";
 import { renderPageDocument } from "@/lib/website-render";
 import { readWorkspacePreview } from "@/lib/website-preview";
@@ -26,25 +28,21 @@ function notFoundHtml(): string {
 }
 
 export async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ projectId: string }> },
 ) {
+  if (!await requireAuth(request)) return unauthorizedResponse();
   const { projectId } = await params;
 
   const workspacePreview = await readWorkspacePreview(projectId, []);
   if (workspacePreview) {
-    return new Response(workspacePreview.content, {
-      headers: { "Content-Type": workspacePreview.contentType },
-    });
+    return privatePreviewResponse(workspacePreview.content, workspacePreview.contentType);
   }
 
   const project = getWebsiteProject(projectId);
 
   if (!project) {
-    return new Response(notFoundHtml(), {
-      status: 404,
-      headers: { "Content-Type": "text/html; charset=utf-8" },
-    });
+    return privatePreviewResponse(notFoundHtml(), "text/html; charset=utf-8", 404);
   }
 
   const resolveHref = (path: string) =>
@@ -57,7 +55,5 @@ export async function GET(
     inlineCss: true,
   });
 
-  return new Response(html, {
-    headers: { "Content-Type": "text/html; charset=utf-8" },
-  });
+  return privatePreviewResponse(html, "text/html; charset=utf-8");
 }

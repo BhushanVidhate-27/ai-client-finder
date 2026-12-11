@@ -22,6 +22,13 @@ export async function POST(
     return NextResponse.json({ error: "Job not found." }, { status: 404 });
   }
 
+  if (job.type === "campaign_orchestration") {
+    return NextResponse.json(
+      { error: "Campaign jobs cannot be retried from Jobs. Review campaign progress and reconcile any deployment before continuing.", status: job.status },
+      { status: 409 },
+    );
+  }
+
   const RETRYABLE = ["failed", "stopped", "interrupted"] as const;
   if (!(RETRYABLE as readonly string[]).includes(job.status)) {
     return NextResponse.json(

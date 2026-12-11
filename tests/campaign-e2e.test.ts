@@ -130,7 +130,7 @@ beforeEach(() => {
   resetDatabase(getDb());
   tmpRoot = mkdtempSync(path.join(tmpdir(), "acf-e2e-"));
   process.env.WORKSPACES_ROOT = tmpRoot;
-  process.env.SESSION_SECRET = "test-secret";
+  process.env.SESSION_SECRET = "synthetic-session-key-32-bytes-or-longer";
   delete process.env.EMAIL_TRANSPORT_CONFIGURED;
   delete process.env.EMAIL_TRANSPORT_PROVIDER;
   delete process.env.MOCK_DEPLOYMENTS;

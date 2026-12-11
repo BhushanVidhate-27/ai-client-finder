@@ -21,6 +21,7 @@ import {
   vi,
 } from "vitest";
 import { getDb } from "@/lib/data/db";
+import { stopFollowUps } from "@/lib/data/followups";
 import { resetDatabase } from "@/lib/data/schema";
 import { createCampaign, linkCampaignLead } from "@/lib/data/campaigns";
 import {
@@ -87,7 +88,7 @@ let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   sequence += 1;
   resetDatabase(getDb());
-  process.env.SESSION_SECRET = "test-secret";
+  process.env.SESSION_SECRET = "synthetic-session-key-32-bytes-or-longer";
   delete process.env.EMAIL_TRANSPORT_CONFIGURED;
   delete process.env.EMAIL_TRANSPORT_PROVIDER;
   delete process.env.RESEND_API_KEY;
@@ -325,6 +326,18 @@ describe("Outreach send-status — real-email preflight (read-only)", () => {
     expect(JSON.stringify(body)).not.toContain("fromEmail");
     expect(sendRowCount()).toBe(0);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("blocks a previously ready preview after an operator stops outreach", async () => {
+    const fix = seedFullReady(makePlaceId("manual-stop"));
+    stopFollowUps(fix.lead.id, "cancelled");
+    const before = snapshotDb();
+    const response = await statusRequest(fix.lead.id, fix.draft.id);
+    const body = await response.json();
+    expect(body.result).toBe("NOT_READY");
+    expect(body.blockedReason).toContain("stopped");
+    expect(gateById(body.gates, "outreach.sequence_open")?.passed).toBe(false);
+    expect(snapshotDb()).toBe(before);
   });
 
   it("B. a missing approval reports NOT_READY with a safe blocked reason", async () => {

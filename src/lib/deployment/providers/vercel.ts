@@ -6,6 +6,7 @@ import {
 import {
   DeploymentNotConfiguredError,
   DeploymentProviderError,
+  requireDeploymentReceiptId,
 } from "@/lib/deployment/errors";
 import type {
   DeploymentProviderId,
@@ -124,13 +125,13 @@ export class VercelDeploymentAdapter implements HostingProviderAdapter {
     if (!config.vercelToken) throw new DeploymentNotConfiguredError(this.providerLabel);
 
     const response = await safeFetchJson<VercelDeploymentResponse>(
-      `${API_BASE}/v13/deployments/${handle.providerDeploymentId}`,
+      `${API_BASE}/v13/deployments/${encodeURIComponent(handle.providerDeploymentId)}`,
       {
         headers: { Authorization: `Bearer ${config.vercelToken}` },
       },
     );
     return {
-      providerDeploymentId: handle.providerDeploymentId,
+      providerDeploymentId: requireDeploymentReceiptId(response?.id, handle.providerDeploymentId),
       status: mapReadyState(response.readyState ?? response.status),
       url: publicUrl(response.url),
       message: null,

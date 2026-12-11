@@ -2,6 +2,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import FollowUpRunnerPanel from "./follow-up-runner-panel";
+import DeploymentProviderCheck from "./deployment-provider-check";
+import type { FollowUpRunnerSnapshot } from "@/lib/outreach-safety/follow-up-runner-summary";
+import type { CampaignExecutionGuard } from "@/lib/data/jobs";
+import type { FollowUpStatus } from "@/lib/outreach-safety/follow-up-status";
 import { useRouter, useSearchParams } from "next/navigation";
 
 interface CampaignSummaryItem {
@@ -79,20 +84,16 @@ interface CampaignDetailResponse {
   campaign: CampaignSummaryItem;
   leads: LeadItem[];
   activity: ActivityItem[];
+  executionGuard: CampaignExecutionGuard;
 }
 
 interface DeploymentItem {
   id: string;
-  websiteProjectId: string;
-  leadId: string;
-  websiteVersionId: string;
   version: number;
   provider: string;
   status: string;
-  providerDeploymentId: string | null;
+  confirmationRequired: boolean;
   deploymentUrl: string | null;
-  jobId: string | null;
-  artifactHash: string | null;
   failureReason: string | null;
   createdAt: string;
   updatedAt: string;
@@ -130,6 +131,7 @@ interface LeadDetailResponse {
   outreachApprovals: OutreachApprovalItem[];
   outreachOptOut: OutreachOptOutItem | null;
   outreachSends: OutreachSendItem[];
+  followUpStatus: FollowUpStatus;
 }
 
 interface OutreachDraftItem {
@@ -336,10 +338,11 @@ function mapLeadDetail(data: LeadDetailResponse): LeadDetailResponse {
     outreachApprovals: data.outreachApprovals,
     outreachOptOut: data.outreachOptOut ?? null,
     outreachSends: data.outreachSends,
+    followUpStatus: data.followUpStatus,
   };
 }
 
-export default function HistoryClient() {
+export default function HistoryClient({ followUpRunnerSnapshot }: { followUpRunnerSnapshot: FollowUpRunnerSnapshot | null }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const leadParam = searchParams.get("lead");
@@ -373,7 +376,7 @@ export default function HistoryClient() {
     setLeadDetail(null);
     setError(null);
     try {
-      const response = await fetch(`/api/admin/history/campaigns/${id}`);
+      const response = await fetch(`/api/admin/history/campaigns/${id}`, { cache: "no-store" });
       if (!response.ok) {
         throw new Error("Failed to load campaign.");
       }
@@ -382,6 +385,7 @@ export default function HistoryClient() {
         campaign: data.campaign,
         leads: data.leads.map((lead) => fromCampaignLeadView(lead)),
         activity: data.activity.map((item) => fromActivityRow(item)),
+        executionGuard: data.executionGuard,
       });
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Load failed.");
@@ -467,7 +471,7 @@ export default function HistoryClient() {
   return (
     <div className="min-h-screen bg-gray-50">
       <header className="border-b border-gray-200 bg-white">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-4">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-4">
           <h1 className="text-lg font-semibold text-gray-900">
             Campaign &amp; Lead History
           </h1>
@@ -498,6 +502,7 @@ export default function HistoryClient() {
         </div>
       </header>
 
+      <FollowUpRunnerPanel snapshot={followUpRunnerSnapshot} />
       <main className="mx-auto grid max-w-7xl gap-6 px-4 py-6 lg:grid-cols-[300px_1fr]">
         <aside className="rounded-lg border border-gray-200 bg-white p-4">
           <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-500">
@@ -559,12 +564,19 @@ export default function HistoryClient() {
               outreachApprovals={leadDetail.outreachApprovals}
               outreachOptOut={leadDetail.outreachOptOut}
               outreachSends={leadDetail.outreachSends}
+              followUpStatus={leadDetail.followUpStatus}
+              onRefresh={() => void loadLead(leadDetail.lead.leadId)}
+              onOutreachStopped={(status) => setLeadDetail(current =>
+                current?.lead.leadId === leadDetail.lead.leadId ? { ...current, followUpStatus: status } : current
+              )}
             />
           ) : campaignDetail ? (
             <CampaignDetailPane
               campaign={campaignDetail.campaign}
               leads={campaignDetail.leads}
               activity={campaignDetail.activity}
+              executionGuard={campaignDetail.executionGuard}
+              onRefresh={() => { void loadCampaign(campaignDetail.campaign.id); }}
               onSelectLead={(id) => {
                 void loadLead(id);
               }}
@@ -587,11 +599,15 @@ function CampaignDetailPane({
   campaign,
   leads,
   activity,
+  executionGuard,
+  onRefresh,
   onSelectLead,
 }: {
   campaign: CampaignSummaryItem;
   leads: LeadItem[];
   activity: ActivityItem[];
+  executionGuard: CampaignExecutionGuard;
+  onRefresh: () => void;
   onSelectLead: (id: string) => void;
 }) {
   return (
@@ -614,6 +630,20 @@ function CampaignDetailPane({
           <span>Created: {formatDate(campaign.createdAt)}</span>
         </div>
       </div>
+
+      <section aria-label="Campaign execution guard" className="rounded-lg border border-gray-200 p-4">
+        <h3 className="text-sm font-semibold text-gray-900">Campaign execution</h3>
+        <p className="mt-1 text-sm text-gray-700">
+          {executionGuard === "recent_signal"
+            ? "Recent worker signal. Another run is blocked."
+            : executionGuard === "needs_review"
+              ? "Worker status needs review. Another run is blocked until existing work is reconciled."
+              : "No active execution is holding this campaign."}
+        </p>
+        <button type="button" onClick={onRefresh} className="mt-2 text-sm font-medium text-blue-700">
+          Refresh campaign status
+        </button>
+      </section>
 
       <div>
         <h3 className="mb-2 text-sm font-semibold uppercase tracking-wide text-gray-500">
@@ -707,6 +737,9 @@ function LeadDetailPane({
   outreachApprovals,
   outreachOptOut,
   outreachSends,
+  followUpStatus,
+  onOutreachStopped,
+  onRefresh,
 }: {
   lead: LeadDetailResponse["lead"];
   research: unknown;
@@ -720,6 +753,9 @@ function LeadDetailPane({
   outreachApprovals: OutreachApprovalItem[];
   outreachOptOut: OutreachOptOutItem | null;
   outreachSends: OutreachSendItem[];
+  followUpStatus: FollowUpStatus;
+  onOutreachStopped: (status: FollowUpStatus) => void;
+  onRefresh: () => void;
 }) {
   const qualification = lead.qualification;
   const contact = lead.contactDiscovery;
@@ -910,6 +946,7 @@ function LeadDetailPane({
       <DeploymentSection
         leadId={lead.leadId}
         deployments={deployments}
+        onRefresh={onRefresh}
         hasCurrentVerifiedVersion={
           websiteVersions.some(
             (version) =>
@@ -920,7 +957,10 @@ function LeadDetailPane({
         }
       />
 
+      <FollowUpSection key={lead.leadId} leadId={lead.leadId} status={followUpStatus} onStopped={onOutreachStopped} />
+
       <OutreachSafetySection
+        key={lead.leadId + (followUpStatus.stop ? ":stopped" : ":active")}
         leadId={lead.leadId}
         businessName={lead.businessName}
         contactEmail={lead.contactDiscovery?.email ?? null}
@@ -1021,10 +1061,12 @@ function DeploymentSection({
   leadId,
   deployments,
   hasCurrentVerifiedVersion,
+  onRefresh,
 }: {
   leadId: string;
   deployments: DeploymentItem[];
   hasCurrentVerifiedVersion: boolean;
+  onRefresh: () => void;
 }) {
   const [providers, setProviders] = useState<
     Array<{ id: string; label: string; state: string; supportsCancel: boolean; isMock?: boolean }>
@@ -1066,15 +1108,6 @@ function DeploymentSection({
     };
   }, []);
 
-  // Poll for completion while a deployment is active.
-  useEffect(() => {
-    if (activeCount === 0) return;
-    const timer = window.setInterval(() => {
-      window.location.reload();
-    }, 4000);
-    return () => window.clearInterval(timer);
-  }, [activeCount]);
-
   const deploy = async () => {
     if (!selectedProvider) return;
     setBusy(true);
@@ -1092,7 +1125,7 @@ function DeploymentSection({
       if (!response.ok) {
         setNotice(data.error ?? "Deploy failed.");
       } else {
-        window.location.reload();
+        onRefresh();
       }
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Deploy failed.");
@@ -1109,7 +1142,7 @@ function DeploymentSection({
         `/api/admin/website-projects/${encodeURIComponent(leadId)}/deployments/${deploymentId}/cancel`,
         { method: "POST" },
       );
-      window.location.reload();
+      onRefresh();
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Cancel failed.");
     } finally {
@@ -1162,6 +1195,12 @@ function DeploymentSection({
         </p>
       ) : null}
 
+      {activeCount > 0 ? (
+        <button type="button" onClick={onRefresh}
+          className="mb-2 rounded-md border border-gray-300 px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50">
+          Refresh local deployment records
+        </button>
+      ) : null}
       {deployments.length === 0 ? (
         <p className="text-sm text-gray-500">No deployments for this lead yet.</p>
       ) : (
@@ -1204,7 +1243,7 @@ function DeploymentSection({
                 ) : null}
               </span>
               <span className="flex shrink-0 items-center gap-2">
-                {ACTIVE_DEPLOYMENT_STATUSES.includes(deployment.status) ? (
+                {ACTIVE_DEPLOYMENT_STATUSES.includes(deployment.status) && !deployment.confirmationRequired ? (
                   <button
                     onClick={() => void cancel(deployment.id)}
                     disabled={busy}
@@ -1213,16 +1252,80 @@ function DeploymentSection({
                     Cancel
                   </button>
                 ) : null}
-                {deployment.providerDeploymentId ? (
-                  <span className="max-w-[180px] truncate text-xs text-gray-400">
-                    {deployment.providerDeploymentId}
-                  </span>
-                ) : null}
               </span>
+              {deployment.confirmationRequired ? (
+                <p className="w-full text-xs text-amber-800">
+                  Hosting outcome needs confirmation. Checking does not release this deployment for retry.
+                </p>
+              ) : null}
+              {deployment.provider !== "mock" ? (
+                <DeploymentProviderCheck
+                  key={JSON.stringify([leadId, deployment.id, deployment.updatedAt])}
+                  leadId={leadId}
+                  deploymentId={deployment.id}
+                />
+              ) : null}
             </li>
           ))}
         </ul>
       )}
+    </section>
+  );
+}
+
+function FollowUpSection({ leadId, status, onStopped }: {
+  leadId: string;
+  status: FollowUpStatus;
+  onStopped: (status: FollowUpStatus) => void;
+}) {
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function stop() {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/admin/history/leads/${encodeURIComponent(leadId)}/stop-outreach`, {
+        method: "POST",
+      });
+      if (!response.ok) throw new Error("Could not stop outreach. Try refreshing and checking the state.");
+      onStopped(await response.json() as FollowUpStatus);
+      setConfirm(false);
+    } catch {
+      setError("Could not confirm that outreach was stopped. Refresh and check before trying again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const labels = { scheduled: "Draft scheduled", draft_prepared: "Draft prepared", sent: "Sent", cancelled: "Cancelled" };
+  const reasons = { reply: "Verified reply", opt_out: "Opt-out", cancelled: "Stopped by operator", stopped: "Stopped" };
+  return (
+    <section className="rounded-md border border-gray-200 p-3 space-y-2 text-sm">
+      <h3 className="font-semibold uppercase tracking-wide text-gray-500">Follow-up status</h3>
+      {status.stop ? <p role="status">{reasons[status.stop.reason]} · {formatDate(status.stop.at)}</p>
+        : <p>Scheduled steps prepare drafts for review. They do not send automatically.</p>}
+      {status.steps.length ? (
+        <ul className="space-y-1">
+          {status.steps.map(step => (
+            <li key={step.id}>Day {step.day}: {labels[step.state]} · Due {formatDate(step.dueAt)}</li>
+          ))}
+        </ul>
+      ) : <p className="text-gray-500">No follow-up steps scheduled.</p>}
+      {status.hasMore && <p className="text-gray-500">Showing the latest 20 steps.</p>}
+      {!status.stop && (confirm ? (
+        <div>
+          <p>This blocks new sends and cancels scheduled follow-up steps for this lead. It cannot recall a send already in progress.</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button type="button" className="rounded border border-red-300 px-3 py-2 text-red-700" disabled={busy} onClick={() => void stop()}>
+              {busy ? "Stopping…" : "Confirm stop"}
+            </button>
+            <button type="button" className="rounded border px-3 py-2" disabled={busy} onClick={() => setConfirm(false)}>Keep outreach</button>
+          </div>
+        </div>
+      ) : <button type="button" className="rounded border px-3 py-2" onClick={() => setConfirm(true)}>Stop outreach for this lead</button>)}
+      {error && <p role="alert" className="text-red-700">{error}</p>}
     </section>
   );
 }

@@ -57,7 +57,7 @@ describe("Deployment persistence and transitions (Step 13)", () => {
   beforeEach(() => {
     tmpRoot = mkdtempSync(path.join(tmpdir(), "acf-deploy-db-"));
     process.env.WORKSPACES_ROOT = tmpRoot;
-    process.env.SESSION_SECRET = "test-secret";
+    process.env.SESSION_SECRET = "synthetic-session-key-32-bytes-or-longer";
     resetDatabase(getDb());
   });
 

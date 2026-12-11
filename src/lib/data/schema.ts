@@ -347,6 +347,114 @@ const MIGRATIONS: Migration[] = [
         ON outreach_sends(provider) WHERE provider IS NOT NULL;
     `,
   },
+  {
+    version: 8,
+    sql: `
+      CREATE TABLE outreach_followups (
+        initial_send_id TEXT NOT NULL,
+        day INTEGER NOT NULL CHECK(day IN (3, 7)),
+        due_at TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'cancelled', 'completed')),
+        PRIMARY KEY(initial_send_id, day)
+      );
+      CREATE TABLE outreach_sequence_stops (
+        lead_id TEXT PRIMARY KEY,
+        reason TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX idx_followups_due ON outreach_followups(status, due_at);
+    `,
+  },
+  {
+    version: 9,
+    sql: `
+      CREATE TABLE outreach_message_bindings (
+        rfc_message_id TEXT PRIMARY KEY,
+        send_id TEXT NOT NULL UNIQUE
+      );
+    `,
+  },
+  {
+    version: 10,
+    sql: `
+      CREATE TABLE product_sales_drafts (
+        id TEXT PRIMARY KEY,
+        lead_id TEXT NOT NULL REFERENCES leads(id),
+        mode TEXT NOT NULL CHECK(mode IN ('print_shop', 'printer_dealer')),
+        verified_name TEXT NOT NULL,
+        evidence TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(lead_id, mode)
+      );
+    `,
+  },
+  {
+    version: 11,
+    sql: `
+      CREATE TABLE admin_login_rate_limit (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        window_start_ms INTEGER NOT NULL,
+        attempts INTEGER NOT NULL CHECK (attempts > 0)
+      );
+    `,
+  },
+  {
+    version: 12,
+    sql: `
+      CREATE TABLE sales_offers (
+        id TEXT PRIMARY KEY,
+        current_revision INTEGER NOT NULL CHECK (current_revision > 0),
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE sales_offer_revisions (
+        offer_id TEXT NOT NULL REFERENCES sales_offers(id),
+        revision INTEGER NOT NULL CHECK (revision > 0),
+        name TEXT NOT NULL,
+        search_niche TEXT NOT NULL,
+        intent TEXT NOT NULL CHECK (intent IN ('direct', 'partner')),
+        offer_note TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (offer_id, revision)
+      );
+      CREATE TABLE sales_offer_drafts (
+        id TEXT PRIMARY KEY,
+        offer_id TEXT NOT NULL,
+        offer_revision INTEGER NOT NULL,
+        lead_id TEXT NOT NULL REFERENCES leads(id),
+        verified_name TEXT NOT NULL,
+        evidence TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE (offer_id, lead_id),
+        FOREIGN KEY (offer_id, offer_revision) REFERENCES sales_offer_revisions(offer_id, revision)
+      );
+    `,
+  },
+  {
+    version: 13,
+    sql: `
+      CREATE TABLE followup_runner_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        lease_id TEXT,
+        lease_expires_at INTEGER,
+        started_at INTEGER NOT NULL,
+        last_finished_at INTEGER,
+        last_outcome TEXT CHECK (last_outcome IN ('succeeded', 'failed', 'expired')),
+        prepared_count INTEGER CHECK (prepared_count >= 0)
+      );
+    `,
+  },
+  {
+    version: 14,
+    sql: `
+      ALTER TABLE agent_jobs ADD COLUMN campaign_heartbeat_at INTEGER;
+      CREATE INDEX idx_jobs_campaign_active ON agent_jobs(campaign_id, status)
+        WHERE type = 'campaign_orchestration';
+    `,
+  },
 ];
 
 export function migrate(db: DatabaseSync): void {
@@ -356,32 +464,38 @@ export function migrate(db: DatabaseSync): void {
     );
   `);
 
-  const applied = new Set<number>(
-    (
-      db.prepare("SELECT version FROM migrations").all() as Array<{
-        version: number;
-      }>
-    ).map((row) => Number(row.version)),
-  );
-
-  for (const migration of MIGRATIONS) {
-    if (applied.has(migration.version)) continue;
-    db.exec("BEGIN");
-    try {
+  // Serialize discovery and application of migrations across processes.
+  // A second opener must see the first opener's committed version list.
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const applied = new Set<number>(
+      (db.prepare("SELECT version FROM migrations").all() as Array<{ version: number }>).map(
+        (row) => Number(row.version),
+      ),
+    );
+    for (const migration of MIGRATIONS) {
+      if (applied.has(migration.version)) continue;
       db.exec(migration.sql);
-      db.prepare("INSERT INTO migrations (version) VALUES (?)").run(
-        migration.version,
-      );
-      db.exec("COMMIT");
-    } catch (error) {
-      db.exec("ROLLBACK");
-      throw error;
+      db.prepare("INSERT INTO migrations (version) VALUES (?)").run(migration.version);
     }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
   }
 }
 
 export function resetDatabase(db: DatabaseSync): void {
   db.exec(`
+    DROP TABLE IF EXISTS followup_runner_state;
+    DROP TABLE IF EXISTS sales_offer_drafts;
+    DROP TABLE IF EXISTS sales_offer_revisions;
+    DROP TABLE IF EXISTS sales_offers;
+    DROP TABLE IF EXISTS admin_login_rate_limit;
+    DROP TABLE IF EXISTS product_sales_drafts;
+    DROP TABLE IF EXISTS outreach_message_bindings;
+    DROP TABLE IF EXISTS outreach_followups;
+    DROP TABLE IF EXISTS outreach_sequence_stops;
     DROP TABLE IF EXISTS outreach_sends;
     DROP TABLE IF EXISTS outreach_opt_outs;
     DROP TABLE IF EXISTS outreach_approvals;

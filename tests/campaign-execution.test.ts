@@ -46,7 +46,13 @@ import {
   recordOutreachOptOut,
 } from "@/lib/data/outreach";
 import { createDeploymentApproval } from "@/lib/data/deployment-approvals";
-import { createJob, tryTransitionJobStatus } from "@/lib/data/jobs";
+import {
+  createJob,
+  getJob,
+  interruptStaleJobs,
+  listJobsByCampaign,
+  tryTransitionJobStatus,
+} from "@/lib/data/jobs";
 import { runJob, JobStopped } from "@/lib/jobs/run-job";
 import {
   runCampaignExecution,
@@ -72,6 +78,8 @@ import type { LeadQualification } from "@/lib/lead-qualification";
 import type { CampaignExecutionSummary } from "@/lib/campaign-execution/types";
 
 import { POST as executeRoute } from "@/app/api/campaigns/[campaignId]/execute/route";
+import { POST as stopJobRoute } from "@/app/api/admin/jobs/[id]/stop/route";
+import { POST as retryJobRoute } from "@/app/api/admin/jobs/[id]/retry/route";
 import { GET as executionRoute } from "@/app/api/campaigns/[campaignId]/execution/route";
 import { POST as stopRoute } from "@/app/api/campaigns/[campaignId]/stop/route";
 import { POST as pauseRoute } from "@/app/api/campaigns/[campaignId]/pause/route";
@@ -101,7 +109,7 @@ beforeEach(() => {
   resetDatabase(getDb());
   tmpRoot = mkdtempSync(path.join(tmpdir(), "acf-exec-"));
   process.env.WORKSPACES_ROOT = tmpRoot;
-  process.env.SESSION_SECRET = "test-secret";
+  process.env.SESSION_SECRET = "synthetic-session-key-32-bytes-or-longer";
   delete process.env.EMAIL_TRANSPORT_CONFIGURED;
   delete process.env.EMAIL_TRANSPORT_PROVIDER;
   delete process.env.MOCK_DEPLOYMENTS;
@@ -414,6 +422,89 @@ describe("Campaign Execution (Step 16) — durable runner + API", () => {
     expect(res.status).toBe(409);
     const body = (await res.json()) as { error: string };
     expect(body.error).toMatch(/active execution job/i);
+  });
+
+  it("holds an execution behind more than 50 newer history rows", async () => {
+    const token = await adminToken();
+    const { campaign } = seedProspect(makePlaceId("deep-active-history"));
+    const active = createJob({ type: "campaign_orchestration", campaignId: campaign.id });
+    expect(tryTransitionJobStatus(active.id, ["queued"], "paused")).toBe(true);
+    getDb().prepare("UPDATE agent_jobs SET created_at = ? WHERE id = ?")
+      .run("2020-01-01T00:00:00.000Z", active.id);
+    for (let index = 0; index < 51; index += 1) {
+      const row = createJob({ type: "campaign_orchestration", campaignId: campaign.id });
+      tryTransitionJobStatus(row.id, ["queued"], "completed");
+    }
+
+    const response = await executeRoute(authedRequest(token), await params(campaign.id));
+    expect(response.status).toBe(409);
+    expect(listJobsByCampaign(campaign.id, 100)).toHaveLength(52);
+    expect(getJob(active.id)?.status).toBe("paused");
+  });
+
+  it("runs only one concurrent execution callback and leaves other campaigns free", async () => {
+    const one = seedProspect(makePlaceId("atomic-claim-a"));
+    const two = seedProspect(makePlaceId("atomic-claim-b"));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const first = runJob(
+      { type: "campaign_orchestration", campaignId: one.campaign.id },
+      async () => { await gate; return "first"; },
+    );
+    try {
+      await expect(runJob(
+        { type: "campaign_orchestration", campaignId: one.campaign.id },
+        async () => { throw new Error("duplicate callback executed"); },
+      )).rejects.toThrow(/active execution job/i);
+      expect(listJobsByCampaign(one.campaign.id)).toHaveLength(1);
+      expect((await runJob(
+        { type: "campaign_orchestration", campaignId: two.campaign.id },
+        async () => "independent",
+      )).result).toBe("independent");
+    } finally {
+      release();
+      await first;
+    }
+  });
+
+  it("does not unlock an ambiguous campaign after restart or remote stop or retry", async () => {
+    const token = await adminToken();
+    const { campaign } = seedProspect(makePlaceId("uncertain-worker"));
+    const active = createJob({ type: "campaign_orchestration", campaignId: campaign.id });
+    tryTransitionJobStatus(active.id, ["queued"], "running");
+    const nonCampaign = createJob({ type: "research", campaignId: campaign.id });
+    tryTransitionJobStatus(nonCampaign.id, ["queued"], "running");
+
+    expect(interruptStaleJobs()).toBe(1);
+    expect(getJob(nonCampaign.id)?.status).toBe("interrupted");
+    const args = { params: Promise.resolve({ id: active.id }) };
+    expect((await stopJobRoute(authedRequest(token), args)).status).toBe(409);
+    expect((await retryJobRoute(authedRequest(token), args)).status).toBe(409);
+    expect(getJob(active.id)?.status).toBe("running");
+    expect((await executeRoute(authedRequest(token), await params(campaign.id))).status).toBe(409);
+  });
+
+  it("releases the execution guard only after a local cooperative stop settles", async () => {
+    const token = await adminToken();
+    const { campaign } = seedProspect(makePlaceId("local-stop-settles"));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let jobId = "";
+    const running = runJob(
+      { type: "campaign_orchestration", campaignId: campaign.id },
+      async (controller) => { jobId = controller.jobId; await gate; },
+    );
+    const settled = expect(running).rejects.toBeInstanceOf(JobStopped);
+    try {
+      const response = await stopJobRoute(authedRequest(token), { params: Promise.resolve({ id: jobId }) });
+      expect(response.status).toBe(200);
+      expect(getJob(jobId)?.status).toBe("stopping");
+      expect((await executeRoute(authedRequest(token), await params(campaign.id))).status).toBe(409);
+    } finally {
+      release();
+      await settled;
+    }
+    expect(getJob(jobId)?.status).toBe("stopped");
   });
 
   // ============================ route behaviour ============================
@@ -802,7 +893,8 @@ describe("Campaign Execution (Step 16) — durable runner + API", () => {
     expect(drafts[0].status).toBe("eligible");
     expect(drafts[0].websiteVersionId).toBe(current.projectId);
     expect(drafts[0].websiteUrl).toMatch(/^https?:\/\//);
-    expect(drafts[0].subject).toContain("website is live");
+    expect(drafts[0].subject).toContain("Website concept for");
+    expect(drafts[0].body).toContain("not your official website");
   });
 
   it("33. full runner pipeline never sends email", async () => {
@@ -906,11 +998,7 @@ describe("Campaign Execution (Step 16) — durable runner + API", () => {
     ).rejects.toBeInstanceOf(JobStopped);
   });
 
-  it("41. runner refuses to start when another execution job owns the campaign", async () => {
-    // Warm the process-wide stale-job check so the fake active job is respected.
-    const warm = seedProspect(makePlaceId("warm"), { campaignStatus: "stopped" });
-    await runExecution(warm.campaign.id);
-
+  it("41. wrapper refuses to start when another execution job owns the campaign", async () => {
     const { campaign } = seedProspect(makePlaceId("busy-run"));
     const active = createJob({ type: "campaign_orchestration", campaignId: campaign.id });
     tryTransitionJobStatus(active.id, ["queued"], "running");
