@@ -11,10 +11,14 @@ backup and the loss-of-volume recovery plan before accepting real leads.
    secret revokes existing cookies. Keep the hostname behind an approved
    access control proxy for staging where possible. Do not put secrets in
    deployment logs or tech support chats.
-2. Set absolute DATABASE_PATH and WORKSPACES_ROOT on mounted storage. Run
-   `node scripts/operator-preflight.mjs` with the service's environment.
-   This returns booleans and missing settings; it does not query a provider or
-   prove that a mount is durable.
+2. Set absolute DATABASE_PATH and WORKSPACES_ROOT on mounted storage outside
+   the application checkout. Use sibling locations, for example
+   `/private/client-finder/app.sqlite` and `/private/client-finder/workspaces`.
+   Do not use symlinks for the directory, database or SQLite sidecars. Run
+   `node scripts/operator-preflight.mjs` as the app user with its environment.
+   It detects overlapping paths, a checkout used as storage, links and
+   non-file database paths without creating resources or echoing settings.
+   It does not query a provider or prove that the mount is durable.
 3. Install/build/start with `npm ci`, `npm run build`, `npm start`. In staging:
    Keep Gmail follow-ups disabled initially. Leave Resend credentials unset
    and do not configure candidate-site deployments until separately approved.

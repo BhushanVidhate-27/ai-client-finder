@@ -1,13 +1,59 @@
-import { accessSync, constants, statSync } from "node:fs";
-import { dirname, isAbsolute } from "node:path";
+import { accessSync, constants, lstatSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
+const checkoutDirectory = fileURLToPath(new URL("../", import.meta.url));
+const sqliteSuffixes = ["", "-wal", "-shm", "-journal"];
+
+function localAbsolutePath(value) {
+  return typeof value === "string" && isAbsolute(value) &&
+    !value.split(process.platform === "win32" ? /[\\/]/ : "/")
+      .some(segment => segment === "." || segment === "..");
+}
+
 function writableDirectory(path) {
+  if (!lstatSync(path).isDirectory()) throw new Error("Directory required");
+  accessSync(path, constants.R_OK | constants.W_OK | constants.X_OK);
+  return realpathSync(path);
+}
+
+function writableFileIfPresent(path) {
+  let info;
   try {
-    return statSync(path).isDirectory() && (accessSync(path, constants.R_OK | constants.W_OK), true);
-  } catch {
-    return false;
+    info = lstatSync(path);
+  } catch (error) {
+    if (error?.code === "ENOENT") return;
+    throw error;
   }
+  if (!info.isFile() || info.nlink !== 1) throw new Error("A separate regular file is required");
+  accessSync(path, constants.R_OK | constants.W_OK);
+}
+
+function inspectDatabase(path) {
+  if (!localAbsolutePath(path) || path.endsWith(sep) ||
+      (process.platform === "win32" && path.endsWith("/"))) return null;
+  try {
+    const parent = writableDirectory(dirname(path));
+    const canonical = join(parent, basename(path));
+    for (const suffix of sqliteSuffixes) writableFileIfPresent(canonical + suffix);
+    return canonical;
+  } catch {
+    return null;
+  }
+}
+
+function inspectWorkspaces(path) {
+  if (!localAbsolutePath(path)) return null;
+  try {
+    return writableDirectory(resolve(path));
+  } catch {
+    return null;
+  }
+}
+
+function contains(parent, candidate) {
+  const rel = relative(parent, candidate);
+  return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep));
 }
 
 /** Presence and local filesystem checks only; never sends requests or prints secret values.
@@ -20,11 +66,23 @@ export function operatorPreflight(env = process.env, runtimeVersion = process.ve
   if (!Number.isFinite(nodeVersion) || nodeVersion < 24) issues.push("Use Node 24 or newer.");
   if (!has("ADMIN_USERNAME") || !has("ADMIN_PASSWORD")) issues.push("Configure the operator username and password.");
   if (!has("SESSION_SECRET") || Buffer.byteLength(env.SESSION_SECRET) < 32) issues.push("Configure a random session secret of at least 32 bytes.");
-  if (!has("DATABASE_PATH") || !isAbsolute(env.DATABASE_PATH) || !writableDirectory(dirname(env.DATABASE_PATH))) {
-    issues.push("Set DATABASE_PATH to an absolute file path inside a writable persistent directory.");
+  const database = inspectDatabase(env.DATABASE_PATH);
+  const workspaces = inspectWorkspaces(env.WORKSPACES_ROOT);
+  if (!database) {
+    issues.push("Set DATABASE_PATH to an absolute writable SQLite file. Existing database and sidecars must be regular files, not links.");
   }
-  if (!has("WORKSPACES_ROOT") || !isAbsolute(env.WORKSPACES_ROOT) || !writableDirectory(env.WORKSPACES_ROOT)) {
-    issues.push("Set WORKSPACES_ROOT to an absolute, writable persistent directory.");
+  if (!workspaces) {
+    issues.push("Set WORKSPACES_ROOT to an absolute writable directory, not a symlink.");
+  }
+  const checkout = realpathSync(checkoutDirectory);
+  if (workspaces && (contains(checkout, workspaces) || contains(workspaces, checkout))) {
+    issues.push("Keep the dedicated generated-workspace directory outside the application checkout.");
+  }
+  if (database && contains(checkout, database)) {
+    issues.push("Keep the SQLite database outside the application checkout.");
+  }
+  if (database && workspaces && sqliteSuffixes.some(suffix => contains(workspaces, database + suffix))) {
+    issues.push("Keep the SQLite database and sidecars outside the generated-workspace directory.");
   }
   const followups = env.FOLLOWUP_RUNNER_ENABLED === "1";
   const followupSecretBytes = Buffer.byteLength(env.FOLLOWUP_RUNNER_SECRET?.trim() ?? "");
@@ -39,7 +97,7 @@ export function operatorPreflight(env = process.env, runtimeVersion = process.ve
     geminiConfigured: has("GEMINI_API_KEY"),
     followupRunnerConfigured: followups,
     resendCredentialConfigured: has("RESEND_API_KEY"),
-    checks: "local configuration only; does not verify a durable mount or contact providers",
+    checks: "local configuration only; does not verify mount durability, permissions for another user, or provider connectivity",
   };
 }
 
