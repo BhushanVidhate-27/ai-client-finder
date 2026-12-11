@@ -22,3 +22,21 @@ jobs:
           NEXT_TELEMETRY_DISABLED: "1"
       - name: Rehearse the production pilot with synthetic data
         run: node scripts/pilot-smoke.mjs
+      - name: Build and check the private single-process staging container
+        run: |
+          set -euo pipefail
+          docker build --tag acf-fixture .
+          fixture="$(mktemp -d)"
+          mkdir "$fixture/workspaces"
+          sudo chown -R 1000:1000 "$fixture"
+          trap 'docker rm -f acf-fixture >/dev/null 2>&1 || true; sudo rm -rf "$fixture"' EXIT
+          docker run -d --name acf-fixture -p 127.0.0.1:3021:3000 \
+            --mount "type=bind,src=$fixture,dst=/private" \
+            -e DATABASE_PATH=/private/app.sqlite -e WORKSPACES_ROOT=/private/workspaces \
+            -e ADMIN_USERNAME=fixture -e ADMIN_PASSWORD=synthetic-fixture-only \
+            -e SESSION_SECRET=synthetic-container-fixture-secret-only -e ACF_PILOT_OFFLINE=1 acf-fixture
+          curl --silent --show-error --retry 15 --retry-connrefused --retry-delay 1 --max-time 5 \
+            -D "$RUNNER_TEMP/acf-headers" -o /dev/null http://127.0.0.1:3021/api/product-sales
+          grep -Eiq '^HTTP/1.[01] 401' "$RUNNER_TEMP/acf-headers"
+          grep -Eiq '^cache-control: private, no-store' "$RUNNER_TEMP/acf-headers"
+          test "$(docker exec acf-fixture id -u)" = 1000

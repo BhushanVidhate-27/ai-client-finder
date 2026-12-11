@@ -203,3 +203,7 @@ point-in-time observation: it never changes deployment state, stores the
 provider URL, clears the hold or submits anything. Cloudflare lookups
 require both the stored deployment ID and project reference. Mock
 deployments report local state without advancing their simulated run.
+
+### Container option for isolated staging
+
+Build with `docker build -t client-finder-staging .`. Run one replica under the included non-root user, with HTTPS terminated at your approved staging edge. Mount a private persistent volume outside `/app`; make it writable by UID 1000 and create its dedicated `workspaces` directory. Set `DATABASE_PATH=/private/app.sqlite`, `WORKSPACES_ROOT=/private/workspaces`, and configure the app secrets via the host. Start with `ACF_PILOT_OFFLINE=1` to reject provider credentials and enabled transport. Container CI checks strict startup and signed-out denial, not provider access, hosted volume durability or production readiness.
