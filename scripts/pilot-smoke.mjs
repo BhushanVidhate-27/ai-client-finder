@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Synthetic, local-only rehearsal. Requires an existing production build in a clean checkout.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -123,6 +123,15 @@ async function json(response, status, label) {
   return response.json();
 }
 
+function recovery(action, ...paths) {
+  const result = spawnSync(process.execPath, [join(checkout, "scripts", "recovery-bundle.mjs"), action, ...paths], {
+    cwd: checkout, env: { PATH: dirname(process.execPath), NODE_ENV: "production" },
+    timeout: 30000, encoding: "utf8",
+  });
+  assert.equal(result.error, undefined, `Synthetic recovery ${action} must execute`);
+  assert.equal(result.status, 0, `Synthetic recovery ${action} must pass`);
+}
+
 async function main() {
   requireIsolatedCheckout();
   const root = mkdtempSync(join(tmpdir(), "acf-synthetic-pilot-"));
@@ -203,7 +212,14 @@ async function main() {
 
     await stop(instance.child);
     seedPreview(database, workspaces, rebuild.leadId);
-    instance = await start(root, database, workspaces, fetchLog);
+    const bundle = join(root, "backup");
+    const replacement = join(root, "restored");
+    recovery("backup", database, workspaces, bundle);
+    recovery("verify", bundle);
+    recovery("restore", bundle, replacement);
+    const restoredDatabase = join(replacement, "app.sqlite");
+    const restoredWorkspaces = join(replacement, "workspaces");
+    instance = await start(root, restoredDatabase, restoredWorkspaces, fetchLog);
     api = client(instance.origin);
     const signedOut = await api.request(preview, { signed: false });
     assert([401, 307].includes(signedOut.status));
@@ -234,7 +250,7 @@ async function main() {
       html.includes("document.body.dataset.fixture"));
 
     await stop(instance.child);
-    const db = new DatabaseSync(database, { readOnly: true });
+    const db = new DatabaseSync(restoredDatabase, { readOnly: true });
     try {
       assert.equal(db.prepare("SELECT COUNT(*) AS n FROM outreach_sends").get().n, 0);
       assert.equal(db.prepare("SELECT COUNT(*) AS n FROM deployments").get().n, 0);
@@ -244,7 +260,7 @@ async function main() {
     } finally { db.close(); }
     assert.equal(readFileSync(fetchLog, "utf8"), "mock places\nmock places\nmock rebuild places\n",
       "Only the expected two synthetic Places calls are allowed");
-    console.log("Synthetic pilot passed: separate Print Fast drafts and Website Rebuild history/preview, fail-closed missing AI, restart, zero sends or deployments.");
+    console.log("Synthetic pilot passed: separate Print Fast drafts and Website Rebuild history/preview, fail-closed missing AI, verified backup restored into fresh storage, zero sends or deployments.");
   } finally {
     if (instance?.child) await stop(instance.child);
     rmSync(root, { recursive: true, force: true });
