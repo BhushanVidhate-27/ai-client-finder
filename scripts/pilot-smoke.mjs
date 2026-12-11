@@ -189,7 +189,7 @@ async function main() {
 
     const campaignBody = { niche: "fixture rebuild studios", location: "Synthetic Fixture City", leadCount: 1 };
     const campaign = await json(await api.request("/api/campaigns", { body: campaignBody }),
-      200, "Run independent Website Rebuild discovery");
+      201, "Run independent Website Rebuild discovery");
     assert.equal(campaign.leads.length, 1);
     const rebuild = campaign.leads[0];
     assert.equal(rebuild.placeId, "pilot-fixture-rebuild");
