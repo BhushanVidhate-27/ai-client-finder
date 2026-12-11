@@ -11,3 +11,5 @@ Remaining: richer CRM stages, campaign-level tracking, approved product assets, 
 ## Reusable offers
 
 Choose **Create a reusable offer** on Product Sales to save a label, search niche, a direct or referral objective, and operator-supplied description. A new revision applies to future drafts. An existing draft remains tied to its original revision and cannot be silently reworded; the UI marks it as reused. The same business can have separate drafts for different offers, but do-not-contact is still global. These records are application data, not GitHub source. Nothing here authorizes sending.
+
+For a new direct Print Fast pilot draft, **Copy with public pilot link** optionally includes the public home page in the clipboard text. **Copy draft** still omits it. No files, private links, or messages are sent; partner drafts and unrelated offers do not get the link.

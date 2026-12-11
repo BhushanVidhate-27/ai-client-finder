@@ -5,6 +5,7 @@ import Link from "next/link";
 import type { SalesDraft, SalesMode } from "@/lib/data/product-sales";
 
 import type { SalesOffer } from "@/lib/data/sales-offers";
+import { canIncludePrintFastOverview, formatProductSalesCopy } from "@/lib/product-sales-copy";
 
 type Candidate = { placeId: string; name: string; address: string };
 const inputStyle = "w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-white";
@@ -89,6 +90,15 @@ export default function ProductSalesClient({ initialDrafts, initialOffers }: { i
     finally { setBusy(false); }
   }
 
+  async function copyDraft(draft: SalesDraft, includeOverview = false) {
+    const text = formatProductSalesCopy(draft, includeOverview);
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setMessage(includeOverview ? "Draft copied with the public pilot overview. Nothing was sent." : "Draft copied for manual review.");
+    } catch { setMessage("Clipboard unavailable. Select the text manually."); }
+  }
+
   async function suppress(id: string) {
     setBusy(true); setMessage("");
     try {
@@ -149,7 +159,8 @@ export default function ProductSalesClient({ initialDrafts, initialOffers }: { i
           <p className="text-sm text-zinc-400 break-words">Evidence: {draft.evidence}</p>
           {draft.suppressed ? <p className="text-red-400">Do not contact — draft hidden</p> : <>
             <p className="font-medium">{draft.subject}</p><p className="whitespace-pre-wrap break-words text-zinc-300">{draft.body}</p>
-            <button type="button" className={actionStyle} disabled={busy} onClick={async () => {try {await navigator.clipboard.writeText(draft.subject + "\n\n" + draft.body); setMessage("Draft copied for manual review.");} catch {setMessage("Clipboard unavailable. Select the text manually.");}}}>Copy draft</button>
+            <button type="button" className={actionStyle} disabled={busy} onClick={() => copyDraft(draft)}>Copy draft</button>
+            {canIncludePrintFastOverview(draft) && <button type="button" className={actionStyle + " ml-2"} disabled={busy} onClick={() => copyDraft(draft, true)}>Copy with public pilot link</button>}
             <button type="button" className={actionStyle + " ml-2 text-red-300"} disabled={busy} onClick={() => suppress(draft.id)}>Do not contact</button>
           </>}
         </article>)}
