@@ -29,7 +29,7 @@ backup and the loss-of-volume recovery plan before accepting real leads.
    process. Use the synthetic pilot below to exercise mocked discovery.
 4. Verify signed-out access is denied, and that your edge does not cache
    account redirects, API denials, or signed-in lead history. The local
-   rehearsal checks the app's response headers, not your host's edge.
+   rehearsal checks the app's response headers, not your host's edge. For an approved, explicitly named HTTPS staging hostname, run `ACF_STAGING_ORIGIN=https://finder-staging.example.test node scripts/operator-edge-check.mjs`. It sends anonymous GETs only, never follows redirects or prints bodies, and checks uncacheable history sign-in and API denials. This does not prove hosted durability or authenticated privacy.
    Test Product Sales using synthetic
    candidates, owner confirmation, one duplicate draft, and suppression.
    Restart the service with the same two mounts, sign back in, and verify the
