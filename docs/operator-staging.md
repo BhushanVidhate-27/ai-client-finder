@@ -32,6 +32,17 @@ backup and the loss-of-volume recovery plan before accepting real leads.
    consent/channel policy and provider dashboards. Verifying credential
    presence at step 2 is not a live test.
 
+### Run the synthetic production pilot
+
+In a clean checkout **without any `.env` files**, build the app and then run
+`node scripts/pilot-smoke.mjs`. It starts the built production server on
+loopback with a new temporary database and synthetic Places responses, then
+stops and starts it again to verify persistence. It checks review, offer
+revision, deduplicated drafts, lead-wide suppression, durable outreach stop
+and private preview access. It also asserts that no send or deployment was
+recorded. The command is part of regression CI. This is a local HTTP
+rehearsal, not confirmation of real Places, hosted storage, email or hosting.
+
 ### Verify lead-level outreach stops
 
 In History, open a synthetic lead with a follow-up sequence. A due step can

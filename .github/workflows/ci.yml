@@ -18,3 +18,7 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+      - name: Rehearse the production pilot with synthetic data
+        run: node scripts/pilot-smoke.mjs

@@ -12,7 +12,9 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   if (!await requireAuth(request)) return unauthorizedResponse();
-  return NextResponse.json({ drafts: listSalesDrafts(), offers: listSalesOffers() });
+  return NextResponse.json({ drafts: listSalesDrafts(), offers: listSalesOffers() }, {
+    headers: { "Cache-Control": "private, no-store" },
+  });
 }
 
 export async function POST(request: Request) {
