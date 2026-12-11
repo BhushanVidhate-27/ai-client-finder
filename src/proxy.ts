@@ -12,11 +12,16 @@ const PUBLIC_PATHS = new Set([
   "/api/auth/logout",
 ]);
 
+function privateResponse(response: NextResponse): NextResponse {
+  response.headers.set("Cache-Control", "private, no-store");
+  return response;
+}
+
 export const proxy: NextProxy = async (request) => {
   const { pathname } = request.nextUrl;
   // Exact machine-only endpoint authenticates its own bearer credential.
   if (pathname === "/api/internal/followups" && request.method === "POST") {
-    return NextResponse.next();
+    return privateResponse(NextResponse.next());
   }
   const isPublicPath = PUBLIC_PATHS.has(pathname);
 
@@ -27,15 +32,15 @@ export const proxy: NextProxy = async (request) => {
   ) {
     const origin = request.headers.get("origin");
     if (!origin) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      return privateResponse(NextResponse.json({ error: "Forbidden" }, { status: 403 }));
     }
     const host = request.headers.get("host");
     try {
       if (new URL(origin).host !== host) {
-        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+        return privateResponse(NextResponse.json({ error: "Forbidden" }, { status: 403 }));
       }
     } catch {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      return privateResponse(NextResponse.json({ error: "Forbidden" }, { status: 403 }));
     }
   }
 
@@ -43,21 +48,21 @@ export const proxy: NextProxy = async (request) => {
   const user = token ? await verifySessionToken(token) : null;
 
   if (isPublicPath) {
-    return NextResponse.next();
+    return privateResponse(NextResponse.next());
   }
 
   if (pathname.startsWith("/api/")) {
     if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return privateResponse(NextResponse.json({ error: "Unauthorized" }, { status: 401 }));
     }
-    return NextResponse.next();
+    return privateResponse(NextResponse.next());
   }
 
   if (!user) {
     const loginUrl = new URL("/login", request.url);
     loginUrl.searchParams.set("next", pathname);
-    return NextResponse.redirect(loginUrl);
+    return privateResponse(NextResponse.redirect(loginUrl));
   }
 
-  return NextResponse.next();
+  return privateResponse(NextResponse.next());
 };

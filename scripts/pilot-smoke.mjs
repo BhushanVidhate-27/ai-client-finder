@@ -95,6 +95,7 @@ function client(origin) {
   async function signIn() {
     const response = await request("/api/auth/login", { body: { username, password }, signed: false });
     assert.equal(response.status, 200, "Synthetic operator sign-in");
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
     const header = response.headers.get("set-cookie");
     assert(header?.includes("HttpOnly") && header.includes("Secure"));
     cookie = header.split(";")[0];
@@ -134,7 +135,13 @@ async function main() {
     writeFileSync(fetchLog, "", { mode: 0o600 });
     instance = await start(root, database, workspaces, fetchLog);
     let api = client(instance.origin);
-    assert.equal((await api.request(baseRoute, { signed: false })).status, 401);
+    const anonymousSales = await api.request(baseRoute, { signed: false });
+    assert.equal(anonymousSales.status, 401);
+    assert.equal(anonymousSales.headers.get("cache-control"), "private, no-store");
+    const redirect = await api.request("/history", { signed: false });
+    assert.equal(redirect.status, 307);
+    assert.equal(redirect.headers.get("cache-control"), "private, no-store");
+    assert.equal(new URL(redirect.headers.get("location"), instance.origin).pathname, "/login");
     await api.signIn();
     const post = body => api.request(baseRoute, { body });
     const offerBody = { action: "save_offer", name: "Synthetic Pilot Offer", niche: "fixture print shops",
@@ -142,7 +149,9 @@ async function main() {
     const firstOffer = (await json(await post(offerBody), 200, "Save the reusable offer")).offer;
     const search = { action: "search", location: "Synthetic Fixture City", count: 3,
       offerId: firstOffer.id, offerRevision: firstOffer.revision };
-    assert.equal((await api.request(baseRoute, { body: search, originHeader: "http://fixture.invalid" })).status, 403);
+    const rejectedOrigin = await api.request(baseRoute, { body: search, originHeader: "http://fixture.invalid" });
+    assert.equal(rejectedOrigin.status, 403);
+    assert.equal(rejectedOrigin.headers.get("cache-control"), "private, no-store");
     const candidates = (await json(await post(search), 200, "Synthetic search")).candidates;
     assert.deepEqual(candidates.map(candidate => candidate.placeId), ["pilot-fixture-primary"]);
     const save = { action: "save", placeId: candidates[0].placeId, verifiedName: candidates[0].name,
@@ -191,7 +200,9 @@ async function main() {
     assert.equal(persisted.offers[0].revision, 2);
     assert.equal(persisted.drafts.length, 2);
     assert(persisted.drafts.every(draft => draft.suppressed && !draft.body));
-    const detail = await json(await api.request(history), 200, "Read lead history after restart");
+    const historyResponse = await api.request(history);
+    assert.equal(historyResponse.headers.get("cache-control"), "private, no-store");
+    const detail = await json(historyResponse, 200, "Read lead history after restart");
     assert.equal(detail.lead.leadId, leadId);
     assert.equal(detail.followUpStatus.stop.reason, "opt_out");
     assert.equal(detail.websiteVersions[0].projectId, "pilot-fixture-version");

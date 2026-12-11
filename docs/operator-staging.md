@@ -27,7 +27,10 @@ backup and the loss-of-volume recovery plan before accepting real leads.
    credentials out of this pass and use an outbound deny rule as well;
    the check is not a network sandbox and cannot inspect a different
    process. Use the synthetic pilot below to exercise mocked discovery.
-4. Verify signed-out access is denied. Test Product Sales using synthetic
+4. Verify signed-out access is denied, and that your edge does not cache
+   account redirects, API denials, or signed-in lead history. The local
+   rehearsal checks the app's response headers, not your host's edge.
+   Test Product Sales using synthetic
    candidates, owner confirmation, one duplicate draft, and suppression.
    Restart the service with the same two mounts, sign back in, and verify the
    offer revisions, draft, suppression, and preview remain. Check that there
