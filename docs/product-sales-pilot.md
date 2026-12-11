@@ -15,3 +15,7 @@ Choose **Create a reusable offer** on Product Sales to save a label, search nich
 For a new direct Print Fast pilot draft, **Copy with public pilot link** optionally includes the public home page in the clipboard text. **Copy draft** still omits it. No files, private links, or messages are sent; partner drafts and unrelated offers do not get the link.
 
 The synthetic production rehearsal exercises two separate leads: Print Fast draft/review and Website Rebuild campaign history with an existing preview fixture. It verifies missing AI does not silently qualify a lead, and neither flow causes sends or deployments. It does not call live providers or prove live website generation.
+
+### Direct Counter walkthrough
+
+Lead with a short walkthrough, not an installer handoff. Use a synthetic two-page PDF, choose duplex and copy count on the customer phone, and show manual payment confirmation and operator approval. Until isolated hosting and a printer are verified, describe this as a walkthrough, not a live deployment. For an approved physical rehearsal, check that the output matches the settings and repeat clicks do not create another print job. Keep the optional overview link secondary and never replace it with a private installer. Nothing sends automatically.

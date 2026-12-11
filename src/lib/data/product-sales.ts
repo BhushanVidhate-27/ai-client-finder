@@ -94,7 +94,7 @@ export function saveSalesDraft(input: {
     }, { updateExisting: false }).lead;
     const subject = mode === "print_shop" ? "Print Fast pilot: QR print orders for your shop" : "Print Fast pilot: printer dealer partnership enquiry";
     const body = mode === "print_shop"
-      ? "Hello " + name + ",\n\nI'm developing Print Fast, a pilot that lets customers submit print orders using a shop QR code. Would you be interested in a short demo and sharing feedback on your current printing workflow?\n\nIf this isn't relevant, please let me know and I won't follow up."
+      ? "Hello " + name + ",\n\nI'm developing Print Fast, a pilot that lets customers submit print orders using a shop QR code. Would you be open to a 10-minute walkthrough using a sample PDF? I can show how a customer submits a file and print settings from their phone, and how the counter reviews the job and confirms payment manually. No installation is needed for the walkthrough.\n\nIf this isn't relevant, please let me know and I won't follow up."
       : "Hello " + name + ",\n\nI'm developing Print Fast, a QR print-order pilot for print shops. Would you be open to discussing a possible referral partnership for shops you already support? No commitment is required.\n\nIf this isn't relevant, please let me know and I won't follow up.";
     const db = getDb();
     db.prepare("INSERT OR IGNORE INTO product_sales_drafts (id, lead_id, mode, verified_name, evidence, subject, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")

@@ -21,7 +21,12 @@ describe("draft-only product acquisition", () => {
     const b = saveSalesDraft({ ...input, mode: "printer_dealer" });
     expect(b.leadId).toBe(a.leadId);
     expect(listSalesDrafts()).toHaveLength(2);
+    expect(a.body).toContain("walkthrough using a sample PDF");
+    expect(a.body).toContain("confirms payment manually");
+    expect(a.body).toContain("No installation is needed for the walkthrough");
+    expect(a.body).not.toMatch(/https?:\/\/|\.exe\b|download/i);
     expect(b.body).toContain("referral partnership");
+    expect(b.body).not.toContain("walkthrough");
     for (const draft of [a, b]) {
       expect(draft.subject).toContain("Print Fast pilot");
       expect(draft.body).toContain("Print Fast");
