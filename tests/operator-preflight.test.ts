@@ -3,7 +3,7 @@ import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { operatorPreflight } from "../scripts/operator-preflight.mjs";
+import { operatorPreflight, productionEnvironmentFilesAbsent } from "../scripts/operator-preflight.mjs";
 
 const synthetic = "synthetic-value-that-must-not-be-echoed";
 let root: string, workspaces: string, database: string;
@@ -94,4 +94,42 @@ it("returns a redacted nonzero CLI status for a storage collision", () => {
   expect(result.stdout).not.toContain(root);
   expect(result.stdout).not.toContain(synthetic);
   expect(JSON.parse(result.stdout).issues).toContainEqual(expect.stringMatching(/outside the generated-workspace directory/));
+});
+
+
+it("offline mode rejects provider settings without echoing their values", () => {
+  const offline = { ...config(), GOOGLE_MAPS_API_KEY: "" };
+  expect(operatorPreflight(offline, "24.0.0", true).ok).toBe(true);
+  for (const key of [
+    "GOOGLE_MAPS_API_KEY", "GEMINI_API_KEY", "GMAIL_REFRESH_TOKEN", "FOLLOWUP_RUNNER_SECRET",
+    "RESEND_API_KEY", "EMAIL_TRANSPORT_PROVIDER", "VERCEL_TOKEN", "NETLIFY_TOKEN", "CLOUDFLARE_API_TOKEN",
+  ]) {
+    const result = operatorPreflight({ ...offline, [key]: synthetic }, "24.0.0", true);
+    expect(result.ok).toBe(false);
+    expect(JSON.stringify(result)).not.toContain(synthetic);
+  }
+  expect(operatorPreflight({ ...offline, EMAIL_TRANSPORT_CONFIGURED: "true" }, "24.0.0", true).ok).toBe(false);
+  expect(operatorPreflight({ ...offline, FOLLOWUP_RUNNER_ENABLED: "1" }, "24.0.0", true).ok).toBe(false);
+  expect(existsSync(database)).toBe(false);
+});
+
+it.skipIf(process.platform === "win32")("detects an env file even when it is a dangling link", () => {
+  expect(productionEnvironmentFilesAbsent(root)).toBe(true);
+  const name = path.join(root, ".env.production.local");
+  symlinkSync(path.join(root, "missing"), name);
+  expect(productionEnvironmentFilesAbsent(root)).toBe(false);
+  rmSync(name);
+  writeFileSync(path.join(root, ".env.production"), synthetic);
+  expect(productionEnvironmentFilesAbsent(root)).toBe(false);
+});
+
+it("returns nonzero for an unsafe offline CLI environment", () => {
+  const result = spawnSync(process.execPath, [path.resolve("scripts/operator-preflight.mjs"), "--offline"], {
+    env: { NODE_ENV: "production", ...config(), GOOGLE_MAPS_API_KEY: "", NETLIFY_TOKEN: synthetic }, encoding: "utf8", timeout: 10_000,
+  });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toBe("");
+  expect(result.stdout).not.toContain(synthetic);
+  expect(JSON.parse(result.stdout).issues).toContain("Unset candidate-site hosting settings.");
+  expect(existsSync(database)).toBe(false);
 });

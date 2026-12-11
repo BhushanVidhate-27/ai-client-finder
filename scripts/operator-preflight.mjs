@@ -56,10 +56,29 @@ function contains(parent, candidate) {
   return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep));
 }
 
+const productionEnvironmentFiles = [".env", ".env.local", ".env.production", ".env.production.local"];
+const outboundGroups = [
+  [["GOOGLE_MAPS_API_KEY", "GEMINI_API_KEY"], "Unset live Places and Gemini keys."],
+  [["GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "GMAIL_REFRESH_TOKEN", "FOLLOWUP_RUNNER_SECRET"], "Unset mailbox and follow-up credentials."],
+  [["RESEND_API_KEY", "RESEND_FROM_EMAIL", "EMAIL_TRANSPORT_PROVIDER"], "Unset email transport settings."],
+  [["VERCEL_TOKEN", "NETLIFY_TOKEN", "NETLIFY_SITE_ID", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"], "Unset candidate-site hosting settings."],
+];
+
+export function productionEnvironmentFilesAbsent(directory) {
+  return productionEnvironmentFiles.every(name => {
+    try {
+      lstatSync(join(directory, name));
+      return false;
+    } catch (error) {
+      return error?.code === "ENOENT";
+    }
+  });
+}
+
 /** Presence and local filesystem checks only; never sends requests or prints secret values.
  * @param {Record<string, string | undefined>} env
  */
-export function operatorPreflight(env = process.env, runtimeVersion = process.versions.node) {
+export function operatorPreflight(env = process.env, runtimeVersion = process.versions.node, offline = false) {
   const has = (key) => Boolean(env[key]?.trim());
   const issues = [];
   const nodeVersion = Number(runtimeVersion.split(".")[0]);
@@ -90,6 +109,17 @@ export function operatorPreflight(env = process.env, runtimeVersion = process.ve
       !has("GMAIL_CLIENT_ID") || !has("GMAIL_CLIENT_SECRET") || !has("GMAIL_REFRESH_TOKEN"))) {
     issues.push("Disable the draft-only follow-up runner or complete its authorization settings.");
   }
+  if (offline) {
+    if (!productionEnvironmentFilesAbsent(checkout)) {
+      issues.push("Use a clean production checkout without runtime .env files.");
+    }
+    for (const [keys, message] of outboundGroups) {
+      if (keys.some(has)) issues.push(message);
+    }
+    if (followups || ["1", "true"].includes(env.EMAIL_TRANSPORT_CONFIGURED?.trim().toLowerCase())) {
+      issues.push("Disable the follow-up runner and email transport gate.");
+    }
+  }
   return {
     ok: issues.length === 0,
     issues,
@@ -102,7 +132,12 @@ export function operatorPreflight(env = process.env, runtimeVersion = process.ve
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const result = operatorPreflight();
+  const args = process.argv.slice(2);
+  if (args.length > 1 || (args.length === 1 && args[0] !== "--offline")) {
+    console.error("Usage: node scripts/operator-preflight.mjs [--offline]");
+    process.exit(2);
+  }
+  const result = operatorPreflight(process.env, process.versions.node, args[0] === "--offline");
   console.log(JSON.stringify(result, null, 2));
   if (!result.ok) process.exitCode = 1;
 }

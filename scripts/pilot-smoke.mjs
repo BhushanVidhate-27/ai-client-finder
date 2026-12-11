@@ -10,6 +10,8 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
+import { productionEnvironmentFilesAbsent } from "./operator-preflight.mjs";
+
 const checkout = fileURLToPath(new URL("../", import.meta.url));
 const username = "synthetic-operator";
 const password = "fixture-password-only";
@@ -18,8 +20,7 @@ const preview = "/preview/pilot-fixture-version";
 
 function requireIsolatedCheckout() {
   assert(existsSync(join(checkout, ".next", "BUILD_ID")), "Run npm run build first.");
-  assert(![".env", ".env.local", ".env.production", ".env.production.local"].some(
-    path => existsSync(join(checkout, path))), "Use a clean checkout with no .env files for this rehearsal.");
+  assert(productionEnvironmentFilesAbsent(checkout), "Use a clean checkout with no .env files for this rehearsal.");
 }
 
 async function unusedLoopbackPort() {

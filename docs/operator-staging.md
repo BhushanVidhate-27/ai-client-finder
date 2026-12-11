@@ -20,8 +20,13 @@ backup and the loss-of-volume recovery plan before accepting real leads.
    non-file database paths without creating resources or echoing settings.
    It does not query a provider or prove that the mount is durable.
 3. Install/build/start with `npm ci`, `npm run build`, `npm start`. In staging:
-   Keep Gmail follow-ups disabled initially. Leave Resend credentials unset
-   and do not configure candidate-site deployments until separately approved.
+   For the first offline staging pass, run
+   `node scripts/operator-preflight.mjs --offline` with the same environment
+   the server will inherit. The check rejects runtime `.env` files, live
+   provider settings, and enabled follow-ups or email transport. Keep
+   credentials out of this pass and use an outbound deny rule as well;
+   the check is not a network sandbox and cannot inspect a different
+   process. Use the synthetic pilot below to exercise mocked discovery.
 4. Verify signed-out access is denied. Test Product Sales using synthetic
    candidates, owner confirmation, one duplicate draft, and suppression.
    Restart the service with the same two mounts, sign back in, and verify the
