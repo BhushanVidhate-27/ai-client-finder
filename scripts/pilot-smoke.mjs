@@ -186,8 +186,23 @@ async function main() {
     assert.equal((await post({ ...save, offerRevision: 2 })).status, 400);
     assert.deepEqual((await json(await post({ ...search, offerRevision: 2 }), 200, "Exclude suppressed discovery results")).candidates, []);
 
+
+    const campaignBody = { niche: "fixture rebuild studios", location: "Synthetic Fixture City", leadCount: 1 };
+    const campaign = await json(await api.request("/api/campaigns", { body: campaignBody }),
+      200, "Run independent Website Rebuild discovery");
+    assert.equal(campaign.leads.length, 1);
+    const rebuild = campaign.leads[0];
+    assert.equal(rebuild.placeId, "pilot-fixture-rebuild");
+    assert.notEqual(rebuild.leadId, leadId);
+    assert.equal(rebuild.qualification.qualified, false, "No model key must not silently qualify");
+    assert.equal(rebuild.qualification.qualificationStatus, "unavailable");
+    const rebuildHistory = `/api/admin/history/leads/${encodeURIComponent(rebuild.leadId)}`;
+    const before = await json(await api.request(rebuildHistory), 200, "Read the separate rebuild lead");
+    assert.deepEqual(before.websiteVersions, []);
+    assert.deepEqual(before.outreachSends, []);
+
     await stop(instance.child);
-    seedPreview(database, workspaces, leadId);
+    seedPreview(database, workspaces, rebuild.leadId);
     instance = await start(root, database, workspaces, fetchLog);
     api = client(instance.origin);
     const signedOut = await api.request(preview, { signed: false });
@@ -205,7 +220,10 @@ async function main() {
     const detail = await json(historyResponse, 200, "Read lead history after restart");
     assert.equal(detail.lead.leadId, leadId);
     assert.equal(detail.followUpStatus.stop.reason, "opt_out");
-    assert.equal(detail.websiteVersions[0].projectId, "pilot-fixture-version");
+    assert.deepEqual(detail.websiteVersions, [], "Print Fast draft must not have a rebuild preview");
+    const recovered = await json(await api.request(rebuildHistory), 200, "Read separate rebuild history after restart");
+    assert.equal(recovered.websiteVersions[0].projectId, "pilot-fixture-version");
+    assert.deepEqual(recovered.outreachSends, []);
     assert.deepEqual(detail.outreachSends, []);
     const page = await api.request(preview);
     assert.equal(page.status, 200);
@@ -220,12 +238,13 @@ async function main() {
     try {
       assert.equal(db.prepare("SELECT COUNT(*) AS n FROM outreach_sends").get().n, 0);
       assert.equal(db.prepare("SELECT COUNT(*) AS n FROM deployments").get().n, 0);
-      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM leads").get().n, 1);
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM leads").get().n, 2);
+      assert.equal(db.prepare("SELECT lead_id FROM website_versions WHERE id = ?").get("pilot-fixture-version").lead_id, rebuild.leadId);
       assert.equal(db.prepare("SELECT reason FROM outreach_sequence_stops WHERE lead_id = ?").get(leadId).reason, "cancelled");
     } finally { db.close(); }
-    assert.equal(readFileSync(fetchLog, "utf8"), "mock places\nmock places\n",
+    assert.equal(readFileSync(fetchLog, "utf8"), "mock places\nmock places\nmock rebuild places\n",
       "Only the expected two synthetic Places calls are allowed");
-    console.log("Synthetic pilot passed: private review, draft dedup and revisions, suppression, restart, private preview, zero sends or deployments.");
+    console.log("Synthetic pilot passed: separate Print Fast drafts and Website Rebuild history/preview, fail-closed missing AI, restart, zero sends or deployments.");
   } finally {
     if (instance?.child) await stop(instance.child);
     rmSync(root, { recursive: true, force: true });

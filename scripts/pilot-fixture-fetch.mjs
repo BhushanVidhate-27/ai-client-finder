@@ -23,6 +23,12 @@ globalThis.fetch = async (input, options) => {
       appendFileSync(process.env.PILOT_SMOKE_FETCH_LOG, "blocked\n");
       throw new Error("Unexpected synthetic Places request");
     }
+    if (request.textQuery === "fixture rebuild studios in Synthetic Fixture City") {
+      appendFileSync(process.env.PILOT_SMOKE_FETCH_LOG, "mock rebuild places\n");
+      return Response.json({ places: [
+        place("pilot-fixture-rebuild", "Synthetic Rebuild Studio", "OPERATIONAL"),
+      ] });
+    }
     appendFileSync(process.env.PILOT_SMOKE_FETCH_LOG, "mock places\n");
     return Response.json({ places: [
       place("pilot-fixture-primary", "Synthetic Print Supplier", "OPERATIONAL"),
