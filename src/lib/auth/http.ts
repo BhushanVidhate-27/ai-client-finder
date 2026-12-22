@@ -41,5 +41,8 @@ export function isSameOriginRequest(request: Request): boolean {
 }
 
 export function unauthorizedResponse(): NextResponse {
-  return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  return NextResponse.json(
+    { error: "Unauthorized" },
+    { status: 401, headers: { "Cache-Control": "private, no-store" } },
+  );
 }

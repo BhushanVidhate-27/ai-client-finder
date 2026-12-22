@@ -3,6 +3,7 @@ import { POST } from "@/app/api/auth/login/route";
 import { createSessionToken, verifySessionToken } from "@/lib/auth/session";
 import { requireAuth } from "@/lib/auth/http";
 import { reserveAdminLoginAttempt } from "@/lib/auth/admin-login-limiter";
+import { safeReturnPath } from "@/lib/auth/return-path";
 import { getDb } from "@/lib/data/db";
 import { resetDatabase } from "@/lib/data/schema";
 
@@ -15,15 +16,15 @@ function login(body: unknown, origin = "http://localhost") {
     body: JSON.stringify(body),
   });
 }
-beforeEach(() => {
-  vi.stubEnv("ADMIN_USERNAME", payload.username);
-  vi.stubEnv("ADMIN_PASSWORD", payload.password);
-  vi.stubEnv("SESSION_SECRET", secret);
-  resetDatabase(getDb());
-});
-afterEach(() => vi.unstubAllEnvs());
-
 describe("admin sign-in hardening", () => {
+  beforeEach(() => {
+    vi.stubEnv("ADMIN_USERNAME", payload.username);
+    vi.stubEnv("ADMIN_PASSWORD", payload.password);
+    vi.stubEnv("SESSION_SECRET", secret);
+    resetDatabase(getDb());
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
   it("issues an HttpOnly cookie only when session signing is safely configured", async () => {
     vi.stubEnv("SESSION_SECRET", "short-test");
     expect((await POST(login(payload))).status).toBe(503);
@@ -61,4 +62,16 @@ describe("admin sign-in hardening", () => {
     expect(Number(denied.headers.get("Retry-After"))).toBeGreaterThan(0);
     expect(denied.headers.has("set-cookie")).toBe(false);
   });
+});
+
+describe("post-login return path", () => {
+  it.each(["/campaigns", "/campaigns?city=New%20York&view=grid#results"])(
+    "preserves the local destination %s",
+    (path) => expect(safeReturnPath(path)).toBe(path),
+  );
+
+  it.each([null, "", "campaigns", "https://example.test/campaigns", "//example.test/campaigns"])(
+    "falls back to home for %s",
+    (path) => expect(safeReturnPath(path)).toBe("/"),
+  );
 });

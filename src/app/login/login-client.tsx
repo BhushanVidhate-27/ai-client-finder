@@ -2,6 +2,7 @@
 
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { safeReturnPath } from "@/lib/auth/return-path";
 
 function LoginForm() {
   const [username, setUsername] = useState("");
@@ -28,8 +29,7 @@ function LoginForm() {
         throw new Error(data.error ?? "Login failed.");
       }
 
-      const next = searchParams.get("next") || "/";
-      router.push(next);
+      router.push(safeReturnPath(searchParams.get("next")));
       router.refresh();
     } catch (caughtError) {
       setError(

@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocked = vi.hoisted(() => ({ requireAuth: vi.fn(), readWorkspacePreview: vi.fn(), getWebsiteProject: vi.fn() }));
-vi.mock("@/lib/auth/http", () => ({
+vi.mock("@/lib/auth/http", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/auth/http")>(),
   requireAuth: mocked.requireAuth,
-  unauthorizedResponse: () => Response.json({ error: "Unauthorized" }, { status: 401 }),
 }));
 vi.mock("@/lib/website-preview", () => ({ readWorkspacePreview: mocked.readWorkspacePreview }));
 vi.mock("@/lib/website-store", () => ({ getWebsiteProject: mocked.getWebsiteProject }));
@@ -28,8 +28,10 @@ describe("private generated previews", () => {
   });
   it("does not read files or project metadata without a session", async () => {
     mocked.requireAuth.mockResolvedValue(null);
-    expect((await root()).status).toBe(401);
-    expect((await sub()).status).toBe(401);
+    for (const response of [await root(), await sub()]) {
+      expect(response.status).toBe(401);
+      expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    }
     expect(mocked.readWorkspacePreview).not.toHaveBeenCalled();
     expect(mocked.getWebsiteProject).not.toHaveBeenCalled();
   });
