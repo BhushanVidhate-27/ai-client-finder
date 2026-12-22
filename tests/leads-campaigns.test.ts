@@ -23,6 +23,7 @@ describe("duplicate campaign linking", () => {
     expect(second.created).toBe(false);
     expect(second.lead.id).toBe(first.lead.id);
     // Duplicate: link into the new campaign too (idempotent INSERT OR IGNORE).
+    setLeadPrimaryCampaign(second.lead.id, campaignB.id);
     linkCampaignLead(campaignB.id, second.lead.id);
     linkCampaignLead(campaignB.id, second.lead.id);
 
@@ -37,6 +38,8 @@ describe("duplicate campaign linking", () => {
 
     // The campaign detail view marks a pre-existing lead as existing.
     const stored = upsertLeadFromDiscovery(makeLead("place-1")).lead;
+    expect(stored.campaignId).toBe(campaignA.id);
+    expect(stored.createdAt).toBe(first.lead.createdAt);
     const view = toLeadView(stored);
     view.existing = stored.campaignId !== null && stored.campaignId !== campaignB.id;
     expect(view.existing).toBe(true);

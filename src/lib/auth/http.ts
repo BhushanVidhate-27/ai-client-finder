@@ -9,9 +9,12 @@ export async function readSessionFromRequest(
     cookieHeader,
   );
   if (!match) return null;
-  const token = decodeURIComponent(match[1]);
-  if (!token) return null;
-  return verifySessionToken(token);
+  try {
+    const token = decodeURIComponent(match[1]);
+    return token ? await verifySessionToken(token) : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function requireAuth(

@@ -79,20 +79,21 @@ export interface LeadWithQualification {
 const REQUEST_TIMEOUT_MS = 8000;
 const MAX_REDIRECTS = 5;
 const MAX_PROBE_BODY_BYTES = 65_536;
-/** Text Search returns at most this many places per request. */
+/** Text Search returns at most 20 places per request, 60 across pages. */
 export const MAX_PLACES_PAGE = 20;
+const MAX_PLACES_POOL = 60;
 /** How many candidates we request per genuine opportunity wanted. */
 export const DISCOVERY_POOL_MULTIPLIER = 3;
 
 /**
  * Returns how many Google Places candidates to request so that a "find N
  * opportunities" request can surface enough candidates to actually find N
- * genuine opportunities. Capped at what the Places API hands back in one
- * request (MAX_PLACES_PAGE).
+ * genuine opportunities. Capped at 60; the discovery adapter applies the
+ * owner's separate request budget (one page by default).
  */
 export function discoveryPoolSize(leadCount: number): number {
   const raw = Math.max(leadCount, Math.ceil(leadCount * DISCOVERY_POOL_MULTIPLIER));
-  return Math.min(raw, MAX_PLACES_PAGE);
+  return Math.min(raw, MAX_PLACES_POOL);
 }
 
 function isHtmlContentType(contentType: string | null): boolean {
@@ -151,14 +152,14 @@ export async function probeWebsite(rawUrl: string): Promise<WebsiteProbe> {
 
     evidence.push(`Probing ${parsed.origin} (${currentUrl})`);
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    // Keep the deadline active during response body reads as well as headers.
+    const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
 
     let response: Response;
     try {
       response = await fetch(currentUrl, {
         redirect: "manual",
-        signal: controller.signal,
+        signal,
         headers: {
           "User-Agent": "AIClientFinderWebsiteProbe/1.0",
           Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -167,7 +168,7 @@ export async function probeWebsite(rawUrl: string): Promise<WebsiteProbe> {
       });
     } catch (error) {
       const message =
-        error instanceof Error && error.name === "AbortError"
+        error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")
           ? "Request timed out"
           : error instanceof Error
             ? error.message
@@ -182,8 +183,6 @@ export async function probeWebsite(rawUrl: string): Promise<WebsiteProbe> {
         error: message,
         evidence: [...evidence, `Website could not be reached: ${message}`],
       };
-    } finally {
-      clearTimeout(timer);
     }
 
     if (response.redirected) {
@@ -386,13 +385,13 @@ function classifyFromProbe(probe: WebsiteProbe): WebsiteOpportunity {
     }
     return "NEEDS_REDESIGN";
   }
-  // Never reached: refused, DNS failure, timeout, redirect loop, unsafe host,
-  // or invalid URL. A publicly unfetchable URL is either clearly broken or
-  // not verifiable. Distinguish safety blocks (no evidence) from failures.
-  if (probe.error && /not publicly fetchable|unsafe|blocked|private|reserved/i.test(probe.error)) {
-    return "UNKNOWN";
+  // Network failures can be specific to our environment and are not evidence
+  // of a business website defect. Only an observed excessive redirect chain
+  // is positive evidence when a final response could not be reached.
+  if (probe.redirectCount >= MAX_REDIRECTS && probe.error === "Too many redirects.") {
+    return "NEEDS_REDESIGN";
   }
-  return "NEEDS_REDESIGN";
+  return "UNKNOWN";
 }
 
 /** Classifies a batch of leads, deduplicating probes by website URL. */

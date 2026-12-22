@@ -8,6 +8,7 @@ import {
 import {
   DeploymentNotConfiguredError,
   DeploymentProviderError,
+  requireDeploymentReceiptId,
 } from "@/lib/deployment/errors";
 import type {
   DeploymentProviderId,
@@ -189,10 +190,11 @@ export class CloudflarePagesDeploymentAdapter implements HostingProviderAdapter 
     handle: ProviderDeploymentHandle,
   ): Promise<ProviderDeploymentSnapshot> {
     const config = this.requireConfig();
-    const projectName = assertSafeProjectId(handle.providerRef ?? "project");
+    if (!handle.providerRef) throw new DeploymentProviderError(this.providerLabel, "missing deployment project reference.");
+    const projectName = assertSafeProjectId(handle.providerRef);
 
     const response = await safeFetchJson<CloudflareResult<PagesDeploymentResult>>(
-      `${API_BASE}/accounts/${config.cloudflareAccountId}/pages/projects/${projectName}/deployments/${handle.providerDeploymentId}`,
+      `${API_BASE}/accounts/${config.cloudflareAccountId}/pages/projects/${projectName}/deployments/${encodeURIComponent(handle.providerDeploymentId)}`,
       {
         headers: { Authorization: `Bearer ${config.cloudflareToken}` },
       },
@@ -202,7 +204,7 @@ export class CloudflarePagesDeploymentAdapter implements HostingProviderAdapter 
       throw new DeploymentProviderError(this.providerLabel, "deployment status unavailable.");
     }
     return {
-      providerDeploymentId: handle.providerDeploymentId,
+      providerDeploymentId: requireDeploymentReceiptId(result.id, handle.providerDeploymentId),
       status: mapStatus(result.status ?? result.latest_stage?.status),
       url:
         typeof result.url === "string" && result.url.length > 0 ? result.url : null,

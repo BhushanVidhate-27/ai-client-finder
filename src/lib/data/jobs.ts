@@ -105,6 +105,73 @@ export function createJob(input: {
   return getJob(id)!;
 }
 
+const ACTIVE_CAMPAIGN_STATES = "('queued', 'running', 'paused', 'stopping')";
+
+export const CAMPAIGN_HEARTBEAT_MS = 15_000;
+const CAMPAIGN_HEARTBEAT_MAX_AGE_MS = 45_000;
+export type CampaignExecutionGuard = "idle" | "recent_signal" | "needs_review";
+
+/**
+ * Operator visibility only. An expired/missing signal is not proof that an
+ * in-flight deployment stopped, so this never releases a claim.
+ */
+export function getCampaignExecutionGuard(campaignId: string, now = Date.now()): CampaignExecutionGuard {
+  const rows = getDb().prepare(
+    `SELECT campaign_heartbeat_at FROM agent_jobs WHERE campaign_id = ?
+     AND type = 'campaign_orchestration' AND status IN ${ACTIVE_CAMPAIGN_STATES}
+     LIMIT 2`,
+  ).all(campaignId);
+  if (!rows.length) return "idle";
+  const heartbeat = rows[0].campaign_heartbeat_at;
+  if (rows.length !== 1 || typeof heartbeat !== "number" || !Number.isSafeInteger(heartbeat) ||
+      heartbeat < 0 || heartbeat > now || now - heartbeat >= CAMPAIGN_HEARTBEAT_MAX_AGE_MS) {
+    return "needs_review";
+  }
+  return "recent_signal";
+}
+
+export function renewCampaignHeartbeat(jobId: string, now = Date.now()): boolean {
+  return Number(getDb().prepare(
+    `UPDATE agent_jobs SET campaign_heartbeat_at = ? WHERE id = ?
+     AND type = 'campaign_orchestration' AND campaign_heartbeat_at IS NOT NULL
+     AND campaign_heartbeat_at <= ? AND status IN ${ACTIVE_CAMPAIGN_STATES}`,
+  ).run(now, jobId, now).changes) === 1;
+}
+
+
+/** Claim an execution in one SQLite write, even across independent processes. */
+export function tryStartCampaignExecutionJob(
+  campaignId: string,
+  metadata: Record<string, unknown>,
+): AgentJobRow | null {
+  const db = getDb();
+  const now = new Date().toISOString();
+  const id = randomUUID();
+  const result = db.prepare(
+    `INSERT INTO agent_jobs (
+       id, type, campaign_id, status, progress, current_step, started_at,
+       metadata_json, created_at, updated_at, campaign_heartbeat_at
+     )
+     SELECT ?, 'campaign_orchestration', ?, 'running', 0, 'starting', ?, ?, ?, ?, ?
+     WHERE NOT EXISTS (
+       SELECT 1 FROM agent_jobs WHERE campaign_id = ?
+       AND type = 'campaign_orchestration' AND status IN ${ACTIVE_CAMPAIGN_STATES}
+     )`,
+  ).run(id, campaignId, now, JSON.stringify(metadata), now, now, Date.now(), campaignId);
+  return Number(result.changes) === 1 ? getJob(id)! : null;
+}
+
+export function hasOtherActiveCampaignExecution(
+  campaignId: string,
+  owningJobId: string,
+): boolean {
+  return Boolean(getDb().prepare(
+    `SELECT 1 FROM agent_jobs WHERE campaign_id = ? AND id <> ?
+     AND type = 'campaign_orchestration' AND status IN ${ACTIVE_CAMPAIGN_STATES}
+     LIMIT 1`,
+  ).get(campaignId, owningJobId));
+}
+
 export function getJob(id: string): AgentJobRow | null {
   const row = getDb().prepare("SELECT * FROM agent_jobs WHERE id = ?").get(id);
   return row ? parseStored(row) : null;
@@ -256,37 +323,22 @@ export function tryTransitionJobStatus(
 }
 
 /**
- * Marks jobs left in running/stopping by a previous process as interrupted.
- * Ran at startup / before operating on the job store. Interrupted jobs keep
- * their history (progress, timestamps, metadata) and become eligible for an
- * explicit retry.
+ * Legacy recovery for non-campaign jobs. Starting another server does not
+ * prove a campaign worker is dead or that an external deployment did not run.
+ * Never remove a campaign's durable execution guard through this sweep.
  */
 export function interruptStaleJobs(): number {
-  const db = getDb();
   const now = new Date().toISOString();
-
-  const rows = db
-    .prepare(
-      `SELECT id, type FROM agent_jobs
-       WHERE status IN ('running', 'stopping')
-       ORDER BY created_at`,
-    )
-    .all() as Array<{ id: string; type: string }>;
-
-  if (rows.length === 0) return 0;
-
-  const placeholders = rows.map(() => "?").join(", ");
-  db.prepare(
+  const result = getDb().prepare(
     `UPDATE agent_jobs SET
        status = 'interrupted',
        current_step = 'interrupted',
        stopped_at = ?,
        error = 'Server restarted; job interrupted.',
        updated_at = ?
-     WHERE id IN (${placeholders})`,
-  ).run(now, now, ...rows.map((row) => row.id));
-
-  return rows.length;
+     WHERE status IN ('running', 'stopping') AND type <> 'campaign_orchestration'`,
+  ).run(now, now);
+  return Number(result.changes);
 }
 
 let stateCheckedOnce = false;

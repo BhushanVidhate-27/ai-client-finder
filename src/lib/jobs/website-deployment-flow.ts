@@ -3,13 +3,17 @@ import { JobController, JobStoppedError } from "@/lib/jobs/controller";
 import { updateJob } from "@/lib/data/jobs";
 import { logActivity } from "@/lib/data/activity";
 import {
+  claimDeploymentSubmission,
   createDeploymentRecord,
+  DeploymentReconciliationRequired,
   updateDeploymentRecord,
   markDeploymentFailed,
   getDeploymentRecord,
   isActiveDeploymentStatus,
+  needsDeploymentProviderConfirmation,
 } from "@/lib/data/deployments";
 import {
+  isHttpsDeploymentUrl,
   verifyVersionEligible,
   packageDeployment,
   pollDeploymentUntilTerminal,
@@ -85,9 +89,9 @@ function advanceDeploymentStatusTo(
  *   verify eligibility -> package artifact -> create record (pending) ->
  *   validate connection -> deploy via agent loop -> poll -> mark ready
  *
- * A stopped run marks the deployment as cancelled; a failed run marks it as
- * failed. Both propagate through the job system exactly like website-project
- * flow.
+ * For real submissions, an ambiguous failure or stop retains the deployment
+ * record's active guard for reconciliation. Mock and pre-submission failures
+ * still settle through the normal job system.
  */
 export async function runWebsiteDeployment(
   input: DeploymentFlowInput,
@@ -158,10 +162,27 @@ export async function runWebsiteDeployment(
     updateJob(controller.jobId, { progress: 30, currentStep: "provider connection verified" });
 
     // Stage 5 — deploy via agent loop.
+    await controller.checkpoint();
     updateDeploymentRecord(deployment.id, { status: "uploading" });
     updateJob(controller.jobId, { progress: 35, currentStep: `deploying to ${adapter.providerLabel}` });
 
-    const deployerAgent = options.deployerAgent ?? createWebsiteDeployerAgent({ adapter, state });
+    const deployerAgent = options.deployerAgent ?? createWebsiteDeployerAgent({
+      adapter,
+      state,
+      version: eligibility.version,
+      beforeSubmit: () => {
+        controller.assertNotStopped();
+        if (provider !== "mock") claimDeploymentSubmission(deployment.id);
+      },
+      recordProviderHandle: (handle) => {
+        if (provider === "mock") return;
+        if (!handle.providerDeploymentId?.trim()) throw new DeploymentReconciliationRequired();
+        updateDeploymentRecord(deployment.id, {
+          providerDeploymentId: handle.providerDeploymentId,
+          metadata: { providerRef: handle.providerRef ?? null },
+        });
+      },
+    });
 
     const loop = await runAgentLoop({
       agent: deployerAgent,
@@ -224,20 +245,21 @@ export async function runWebsiteDeployment(
       // Already at terminal; no poll needed.
     } else if (state.handle) {
       updateJob(controller.jobId, { progress: 70, currentStep: "polling deployment status" });
-      const terminal = await pollDeploymentUntilTerminal(adapter, state.handle);
-      state.latestSnapshot = {
-        providerDeploymentId: state.handle.providerDeploymentId,
-        ...terminal,
-      };
+      state.latestSnapshot = await pollDeploymentUntilTerminal(adapter, state.handle);
     }
 
     const finalSnapshot = state.latestSnapshot;
-    if (finalSnapshot?.status === "ready" && finalSnapshot.url) {
+    if (finalSnapshot?.status === "ready" && isHttpsDeploymentUrl(finalSnapshot.url) &&
+        (provider === "mock" || (
+          state.handle?.providerDeploymentId &&
+          state.handle.providerDeploymentId === finalSnapshot.providerDeploymentId
+        ))) {
       advanceDeploymentStatusTo(deployment.id, "deploying");
       updateDeploymentRecord(deployment.id, {
         status: "ready",
         deploymentUrl: finalSnapshot.url,
         providerDeploymentId: state.handle?.providerDeploymentId ?? null,
+        failureReason: null,
       });
       updateJob(controller.jobId, { progress: 100, currentStep: "deployment ready" });
       logActivity({
@@ -269,10 +291,23 @@ export async function runWebsiteDeployment(
       version: eligibility.version,
     };
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  } catch (error: any) {
-    if (error instanceof JobStoppedError) throw error;
+  } catch (error) {
     const row = getDeploymentRecord(deployment.id);
+    if (row && needsDeploymentProviderConfirmation(row)) {
+      const held = new DeploymentReconciliationRequired();
+      updateDeploymentRecord(deployment.id, {
+        failureReason: held.message,
+        metadata: { reviewRequired: true },
+      });
+      updateJob(controller.jobId, { currentStep: "deployment requires provider reconciliation" });
+      throw held;
+    }
+    if (error instanceof JobStoppedError) {
+      if (row && isActiveDeploymentStatus(row.status)) {
+        updateDeploymentRecord(deployment.id, { status: "cancelled" });
+      }
+      throw error;
+    }
     if (row && !["ready", "failed", "cancelled"].includes(row.status)) {
       markDeploymentFailed(deployment.id, errorMessage(error));
     }

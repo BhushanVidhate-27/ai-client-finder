@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getLeadByPlaceId, upsertLeadFromDiscovery } from "@/lib/data/leads";
+import { getCurrentWebsiteVersion, getLatestWebsiteVersion } from "@/lib/data/websites";
 import { runJob, JobStopped } from "@/lib/jobs/run-job";
 import { runWebsiteProjectGeneration } from "@/lib/jobs/website-project-flow";
 import { requireAuth, unauthorizedResponse } from "@/lib/auth/http";
@@ -9,6 +10,7 @@ import type { ContactDiscovery } from "@/lib/contact-discovery";
 
 interface WebsiteRequest {
   lead?: unknown;
+  regenerate?: boolean;
   websiteResearch?: unknown;
 }
 
@@ -45,6 +47,7 @@ export async function POST(request: Request) {
     );
   }
 
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "Invalid request." }, { status: 400 });
   const rawLead = body.lead;
   const rawResearch = body.websiteResearch;
 
@@ -111,6 +114,23 @@ export async function POST(request: Request) {
       ? { lead: existingStored, created: false }
       : upsertLeadFromDiscovery(qualifiedLead, { updateExisting: false })
   ).lead;
+
+  const current = getCurrentWebsiteVersion(storedLead.id);
+  const latest = getLatestWebsiteVersion(storedLead.id);
+  if (latest && ["draft", "building", "qa"].includes(latest.status)) {
+    return NextResponse.json({ error: "Website generation already in progress.", projectId: latest.projectId }, { status: 409 });
+  }
+  if (current && body.regenerate !== true) {
+    return NextResponse.json({
+      status: "completed", reused: true, version: current.version, jobId: null, errorMessage: null,
+      project: {
+        projectId: current.projectId, websiteProjectId: current.websiteProjectId,
+        businessName: storedLead.businessName, slug: current.workspaceId,
+        status: current.status, version: current.version, buildStatus: current.buildStatus,
+        qaStatus: current.qaStatus, artifactHash: current.artifactHash, currentVersion: current.version,
+      },
+    });
+  }
 
   let jobId: string | null = null;
   let version: number | null = null;

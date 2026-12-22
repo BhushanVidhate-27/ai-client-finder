@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   ensureJobStateFresh,
+  isActiveJobStatus,
   getJob,
   tryTransitionJobStatus,
 } from "@/lib/data/jobs";
@@ -30,6 +31,11 @@ export async function POST(
       id,
       ["running", "paused"],
       "stopping",
+    );
+  } else if (job.type === "campaign_orchestration" && isActiveJobStatus(job.status)) {
+    return NextResponse.json(
+      { error: "Campaign job may still be running in another process. Use the campaign stop control.", status: job.status },
+      { status: 409 },
     );
   } else {
     // No in-process controller: the job is queued but not yet claimed, or was

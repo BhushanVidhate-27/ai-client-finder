@@ -108,7 +108,7 @@ export function workspaceDir(projectId: string): string {
 /** True when a path safety check passes without throwing. */
 export function isSafeWorkspaceRelativePath(relPath: string): boolean {
   try {
-    resolveWorkspacePath("__probe__", relPath);
+    resolveWorkspacePath("path-check", relPath);
     return true;
   } catch {
     return false;

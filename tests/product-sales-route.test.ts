@@ -1,0 +1,58 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+const mocks = vi.hoisted(() => ({ auth: vi.fn(), sameOrigin: vi.fn(), search: vi.fn(), lead: vi.fn(), optedOut: vi.fn() }));
+vi.mock("@/lib/auth/http", () => ({
+  requireAuth: mocks.auth, isSameOriginRequest: mocks.sameOrigin,
+  unauthorizedResponse: () => Response.json({ error: "Unauthorized" }, { status: 401 }),
+}));
+vi.mock("@/lib/google-places", () => ({ searchPlaces: mocks.search }));
+vi.mock("@/lib/data/leads", () => ({ getLeadByPlaceId: mocks.lead, upsertLeadFromDiscovery: vi.fn() }));
+vi.mock("@/lib/data/outreach", () => ({ getOutreachOptOut: mocks.optedOut, recordOutreachOptOut: vi.fn() }));
+import { POST } from "@/app/api/product-sales/route";
+
+const request = (body: unknown) => new Request("http://localhost/api/product-sales", {
+  method: "POST", body: JSON.stringify(body),
+});
+const sample = { action: "search", mode: "print_shop", count: 3, location: " Pune " };
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  mocks.auth.mockResolvedValue(true);
+  mocks.sameOrigin.mockReturnValue(true);
+});
+
+describe("Product Sales search endpoint", () => {
+  it("rejects unauthorized writes and never calls Places", async () => {
+    mocks.auth.mockResolvedValueOnce(false);
+    expect((await POST(request(sample))).status).toBe(401);
+    mocks.sameOrigin.mockReturnValueOnce(false);
+    expect((await POST(request(sample))).status).toBe(403);
+    expect(mocks.search).not.toHaveBeenCalled();
+  });
+
+  it("rejects arrays and invalid modes, locations and counts before provider calls", async () => {
+    for (const body of [
+      [], null, {...sample, mode: "constructor"}, {...sample, location: " "},
+      {...sample, count: "3"}, {...sample, count: 61}, {...sample, count: 2.1},
+    ]) {
+      expect((await POST(request(body))).status).toBe(400);
+    }
+    expect(mocks.search).not.toHaveBeenCalled();
+  });
+
+  it("narrows both sales modes, trims location and filters closed and opted-out leads", async () => {
+    mocks.search.mockResolvedValue([
+      { placeId: "current", businessName: "Example Print", address: "Example address", websiteUrl: "https://example.test" },
+      { placeId: "closed", businessStatus: "CLOSED_PERMANENTLY" },
+      { placeId: "blocked", businessName: "Opted Out Print" },
+    ]);
+    mocks.lead.mockImplementation((id: string) => id === "blocked" ? { id: "lead-id" } : undefined);
+    mocks.optedOut.mockReturnValue({ reason: "Do not contact" });
+    const response = await POST(request(sample));
+    expect(mocks.search).toHaveBeenNthCalledWith(1, expect.stringContaining("print"), "Pune", 3);
+    expect(await response.json()).toEqual({ candidates: [
+      { placeId: "current", name: "Example Print", address: "Example address" },
+    ] });
+    expect((await POST(request({...sample, mode: "printer_dealer"}))).status).toBe(200);
+    expect(mocks.search.mock.calls[0][0]).not.toBe(mocks.search.mock.calls[1][0]);
+  });
+});

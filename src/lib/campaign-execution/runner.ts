@@ -33,7 +33,7 @@ import {
 import {
   listJobsByCampaign,
   updateJob,
-  isActiveJobStatus,
+  hasOtherActiveCampaignExecution,
 } from "@/lib/data/jobs";
 import { logActivity } from "@/lib/data/activity";
 import { evaluateNextAction } from "@/lib/campaign-orchestrator/evaluate";
@@ -86,16 +86,10 @@ export async function runCampaignExecution(
   let campaign = getCampaign(campaignId);
   if (!campaign) throw new Error(`Campaign "${campaignId}" not found.`);
 
-  // Secondary exclusivity guard. The execute API already rejects duplicates,
-  // but a race (or a parallel worker) could still start a second job, so the
-  // runner re-checks inside the job before doing any work.
-  const activeJob = listJobsByCampaign(campaignId, 50).find(
-    (job) =>
-      job.type === "campaign_orchestration" &&
-      isActiveJobStatus(job.status) &&
-      job.id !== controller.jobId,
-  );
-  if (activeJob) throw new CampaignBusyError(campaignId);
+  // Defense in depth for callers that bypass the standard job wrapper.
+  if (hasOtherActiveCampaignExecution(campaignId, controller.jobId)) {
+    throw new CampaignBusyError(campaignId);
+  }
 
   // Respect a terminal campaign state without touching the world.
   if (mapCampaignRunState(campaign.status) === "stopped") {

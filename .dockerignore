@@ -1,0 +1,12 @@
+.git
+.github
+node_modules
+.next
+coverage
+.env*
+**/.env*
+**/*.sqlite
+**/*.sqlite-*
+**/*.db
+**/*.db-*
+workspaces

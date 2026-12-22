@@ -342,14 +342,16 @@ export function recordOutreachOptOut(
   signal: string,
   source: string,
 ): OutreachOptOutRow {
-  const now = new Date().toISOString();
-  getDb()
-    .prepare(
-      `INSERT OR REPLACE INTO outreach_opt_outs (lead_id, signal, source, created_at)
-       VALUES (?, ?, ?, ?)`,
-    )
-    .run(leadId, signal, source, now);
-  return getOutreachOptOut(leadId)!;
+  return withTransaction(() => {
+    const now = new Date().toISOString();
+    const db = getDb();
+    db.prepare(
+      "INSERT OR REPLACE INTO outreach_opt_outs (lead_id, signal, source, created_at) VALUES (?, ?, ?, ?)"
+    ).run(leadId, signal, source, now);
+    db.prepare("INSERT OR IGNORE INTO outreach_sequence_stops(lead_id, reason, created_at) VALUES (?, 'opt_out', ?)").run(leadId, now);
+    db.prepare("UPDATE outreach_followups SET status = 'cancelled' WHERE status = 'pending' AND initial_send_id IN (SELECT id FROM outreach_sends WHERE lead_id = ?)").run(leadId);
+    return getOutreachOptOut(leadId)!;
+  });
 }
 
 export function getOutreachOptOut(leadId: string): OutreachOptOutRow | null {

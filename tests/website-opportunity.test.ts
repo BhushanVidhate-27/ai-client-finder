@@ -75,12 +75,12 @@ describe("discoveryPoolSize", () => {
     expect(discoveryPoolSize(5)).toBe(15);
   });
 
-  it("caps at the single-request Places page limit", () => {
-    expect(discoveryPoolSize(8)).toBe(20);
-    expect(discoveryPoolSize(10)).toBe(20);
-    expect(discoveryPoolSize(20)).toBe(20);
-    expect(discoveryPoolSize(50)).toBe(20);
-    expect(discoveryPoolSize(1000)).toBe(20);
+  it("caps the requested pool at 60 across pages", () => {
+    expect(discoveryPoolSize(8)).toBe(24);
+    expect(discoveryPoolSize(10)).toBe(30);
+    expect(discoveryPoolSize(20)).toBe(60);
+    expect(discoveryPoolSize(50)).toBe(60);
+    expect(discoveryPoolSize(1000)).toBe(60);
   });
 });
 
@@ -101,7 +101,7 @@ describe("classifyLead (pure, no network)", () => {
     expect(assessment.url).toBe("https://site.example");
   });
 
-  it("classifies an unreachable site as NEEDS_REDESIGN with evidence", () => {
+  it("classifies an unreachable site as UNKNOWN rather than assuming a defect", () => {
     const assessment = classifyLead(
       makeGoogleLead("p1", "https://down.example"),
       makeProbe({
@@ -112,9 +112,17 @@ describe("classifyLead (pure, no network)", () => {
         evidence: ["Website could not be reached: fetch failed"],
       }),
     );
-    expect(assessment.classification).toBe("NEEDS_REDESIGN");
+    expect(assessment.classification).toBe("UNKNOWN");
     expect(assessment.reached).toBe(false);
     expect(assessment.evidence.length).toBeGreaterThan(0);
+  });
+
+  it("does not treat a timeout or DNS failure as an observed website defect", () => {
+    for (const error of ["Request timed out", "DNS resolution failed", "fetch failed"]) {
+      const assessment = classifyLead(makeGoogleLead("p1", "https://down.example"),
+        makeProbe({ error, reached: false, evidence: [error] }));
+      expect(assessment.classification).toBe("UNKNOWN");
+    }
   });
 
   it("classifies an error-status site as NEEDS_REDESIGN", () => {
@@ -199,7 +207,7 @@ describe("classifyLeads (batch, probe dedupe by URL)", () => {
       throw new Error("DNS resolution failed");
     };
     const results = await classifyLeads([makeGoogleLead("p-a", "https://x.example")], fakeProber);
-    expect(results.get("p-a")?.classification).toBe("NEEDS_REDESIGN");
+    expect(results.get("p-a")?.classification).toBe("UNKNOWN");
   });
 
   it("returns an empty map for no leads", async () => {

@@ -1,6 +1,7 @@
 import type { Agent, AgentContext, AgentLoopState, AgentObservation, AgentTask } from "@/lib/agents/types";
 import type { HostingProviderAdapter } from "@/lib/deployment/adapter";
 import type { DeployableArtifact, DeploymentStatus, ProviderDeploymentHandle, ProviderDeploymentSnapshot } from "@/lib/deployment/types";
+import { readMatchedDeploymentStatus } from "@/lib/deployment/service";
 import { hashWorkspace } from "@/lib/website-coding/source-hash";
 
 const MAX_DEPLOY_ITERATIONS = 10;
@@ -47,6 +48,9 @@ function makeTask(): AgentTask {
 export interface DeployerAgentDeps {
   adapter: HostingProviderAdapter;
   state: DeployerAgentState;
+  version?: number;
+  beforeSubmit?: () => void;
+  recordProviderHandle?: (handle: ProviderDeploymentHandle) => void;
 }
 
 export function createWebsiteDeployerAgent(
@@ -162,18 +166,17 @@ export function createWebsiteDeployerAgent(
           "Sends the verified artifact to the provider and returns a deployment handle.",
         permission: "deploy",
         async execute(): Promise<ProviderDeploymentHandle> {
+          deps.beforeSubmit?.();
           const handle = await adapter.deploy({
             artifact: state.artifact,
             websiteProjectId: state.websiteProjectId,
-            version: 1,
+            version: deps.version ?? 1,
           });
           state.handle = handle;
-          const snapshot = await adapter.getDeploymentStatus(handle).catch(() => ({
-            providerDeploymentId: handle.providerDeploymentId,
-            status: handle.status,
-            url: handle.url,
-            message: null,
-          }));
+          deps.recordProviderHandle?.(handle);
+          // A submit acknowledgement and a verified status lookup are distinct.
+          // Never replace an unavailable or mismatched lookup with a ready status.
+          const snapshot = await readMatchedDeploymentStatus(adapter, handle);
           state.latestSnapshot = snapshot;
           return handle;
         },
@@ -186,7 +189,7 @@ export function createWebsiteDeployerAgent(
           if (!state.handle) {
             throw new Error("No active deployment handle.");
           }
-          const snapshot = await adapter.getDeploymentStatus(state.handle);
+          const snapshot = await readMatchedDeploymentStatus(adapter, state.handle);
           state.latestSnapshot = snapshot;
           return snapshot;
         },

@@ -215,7 +215,7 @@ export function setLeadPrimaryCampaign(
   campaignId: string,
 ): void {
   getDb()
-    .prepare("UPDATE leads SET campaign_id = ? WHERE id = ?")
+    .prepare("UPDATE leads SET campaign_id = ? WHERE id = ? AND campaign_id IS NULL")
     .run(campaignId, leadId);
 }
 

@@ -30,11 +30,11 @@ export function buildSafeOutreachDraft(input: SafeDraftInput): SafeDraftOutput {
   const name = input.businessName.trim() || "your business";
   const url = input.websiteUrl.trim();
 
-  const subject = `Your ${name} website is live`;
+  const subject = `Website concept for ${name}`;
   const body = [
     `Hello ${name} team,`,
     "",
-    `Your new website is live at ${url}. We built it to make it easy for people to find you and reach out.`,
+    `We prepared a website concept for your business, available to preview at ${url}. It is a demonstration, not your official website.`,
     "",
     "If you would like to make any changes or ask a question, just reply here and we will help.",
     "",

@@ -6,6 +6,7 @@ import {
 import {
   DeploymentNotConfiguredError,
   DeploymentProviderError,
+  requireDeploymentReceiptId,
 } from "@/lib/deployment/errors";
 import type {
   DeploymentProviderId,
@@ -137,13 +138,13 @@ export class NetlifyDeploymentAdapter implements HostingProviderAdapter {
     if (!config.netlifyToken) throw new DeploymentNotConfiguredError(this.providerLabel);
 
     const response = await safeFetchJson<NetlifyDeploymentResponse>(
-      `${API_BASE}/deploys/${handle.providerDeploymentId}`,
+      `${API_BASE}/deploys/${encodeURIComponent(handle.providerDeploymentId)}`,
       {
         headers: { Authorization: `Bearer ${config.netlifyToken}` },
       },
     );
     return {
-      providerDeploymentId: handle.providerDeploymentId,
+      providerDeploymentId: requireDeploymentReceiptId(response?.id, handle.providerDeploymentId),
       status: mapState(response.state),
       url: publicUrl(response),
       message: null,

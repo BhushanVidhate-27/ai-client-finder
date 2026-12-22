@@ -15,8 +15,10 @@ import { hashWorkspace } from "@/lib/website-coding/source-hash";
 import {
   DeploymentIneligibleError,
   DeploymentTimeoutError,
+  requireDeploymentReceiptId,
 } from "@/lib/deployment/errors";
-import type { DeployableArtifact, DeploymentStatus } from "@/lib/deployment/types";
+import type { HostingProviderAdapter } from "@/lib/deployment/adapter";
+import type { DeployableArtifact, DeploymentStatus, ProviderDeploymentHandle, ProviderDeploymentSnapshot } from "@/lib/deployment/types";
 
 // ---------------------------------------------------------------------------
 // Artifact packaging (Step 13)
@@ -220,26 +222,41 @@ export const MAX_POLL_ATTEMPTS = 60;
 export const POLL_INTERVAL_MS = 2000;
 export const DEPLOYMENT_TIMEOUT_MS = 15 * 60 * 1000;
 
+export function isHttpsDeploymentUrl(value: string | null): value is string {
+  if (!value || value.trim() !== value) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && Boolean(url.hostname) && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+export async function readMatchedDeploymentStatus(
+  adapter: Pick<HostingProviderAdapter, "getDeploymentStatus">,
+  handle: ProviderDeploymentHandle,
+): Promise<ProviderDeploymentSnapshot> {
+  const snapshot = await adapter.getDeploymentStatus(handle);
+  requireDeploymentReceiptId(snapshot?.providerDeploymentId, handle.providerDeploymentId);
+  return snapshot;
+}
+
 export async function pollDeploymentUntilTerminal(
-  adapter: {
-    getDeploymentStatus(
-      handle: { providerDeploymentId: string },
-    ): Promise<{ status: DeploymentStatus; url: string | null; message: string | null }>;
-  },
-  handle: { providerDeploymentId: string },
+  adapter: Pick<HostingProviderAdapter, "getDeploymentStatus">,
+  handle: ProviderDeploymentHandle,
   opts?: { maxAttempts?: number; intervalMs?: number; totalTimeoutMs?: number },
-): Promise<{ status: DeploymentStatus; url: string | null; message: string | null }> {
+): Promise<ProviderDeploymentSnapshot> {
   const maxAttempts = opts?.maxAttempts ?? MAX_POLL_ATTEMPTS;
   const intervalMs = opts?.intervalMs ?? POLL_INTERVAL_MS;
   const totalTimeoutMs = opts?.totalTimeoutMs ?? DEPLOYMENT_TIMEOUT_MS;
   const deadline = Date.now() + totalTimeoutMs;
-  let last = await adapter.getDeploymentStatus(handle);
+  let last = await readMatchedDeploymentStatus(adapter, handle);
   for (let i = 1; i < maxAttempts && !isTerminalDeployment(last.status); i += 1) {
     if (Date.now() >= deadline) {
       throw new DeploymentTimeoutError("provider");
     }
     await new Promise((r) => setTimeout(r, intervalMs));
-    last = await adapter.getDeploymentStatus(handle);
+    last = await readMatchedDeploymentStatus(adapter, handle);
   }
   if (!isTerminalDeployment(last.status)) {
     throw new DeploymentTimeoutError("provider");

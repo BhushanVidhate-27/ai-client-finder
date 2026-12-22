@@ -52,12 +52,26 @@ export class DeploymentProviderError extends DeploymentError {
   }
 }
 
+export class DeploymentReceiptMismatchError extends DeploymentError {
+  constructor() {
+    super("RECEIPT_MISMATCH", "Provider response did not match the recorded deployment.");
+    this.name = "DeploymentReceiptMismatchError";
+  }
+}
+
+export function requireDeploymentReceiptId(received: unknown, expected: string): string {
+  if (typeof received !== "string" || !received.trim() || received !== expected) {
+    throw new DeploymentReceiptMismatchError();
+  }
+  return received;
+}
+
 /** The provider never reached a terminal state within the poll budget. */
 export class DeploymentTimeoutError extends DeploymentError {
   constructor(provider: string) {
     super(
       "TIMEOUT",
-      `${provider}: deployment did not reach a terminal state in time and was marked failed.`,
+      `${provider}: deployment did not report a terminal state in time.`,
     );
     this.name = "DeploymentTimeoutError";
   }

@@ -90,7 +90,7 @@ resolved provider adapter and state dependencies.
 - `POST /api/admin/website-projects/[leadId]/deployments` — body `{provider, versionId}`.
 - `GET  /api/admin/website-projects/[leadId]/deployments` — list for a lead.
 - `GET  /api/admin/website-projects/[leadId]/deployments/[deploymentId]` — one record.
-- `GET  /api/admin/website-projects/[leadId]/deployments/[deploymentId]/status` — live status.
+- `GET  /api/admin/website-projects/[leadId]/deployments/[deploymentId]/status` — one read-only provider observation for the exact receipt. In History, use **Check hosting status**. The result does not adopt a URL, change the local record, or release a hold; use **Refresh local deployment records** to reload saved state.
 - `POST /api/admin/website-projects/[leadId]/deployments/[deploymentId]/cancel`.
 - `GET  /api/admin/deployment/providers` — configured providers + connection state.
 - History lead detail includes `deployments`.

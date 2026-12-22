@@ -1,0 +1,21 @@
+# Print Fast sales pilot
+
+Open **Print Fast sales** from the authenticated home screen. For **Website Rebuild**, stay on the home lead-search flow to qualify businesses and prepare rebuild previews. Keep the Print Fast pilot separate from website-rebuild prospecting and from Mapple. This isolated draft-only workflow searches for printing shops or printer/copier dealers. The search respects GOOGLE_PLACES_MAX_PAGES and does not claim search matches are qualified prospects.
+
+Independently verify a business and its relevance, then enter its verified name and verification source. Do not persist raw provider search results in this workflow; follow the applicable provider terms for any use of data. Save one draft per canonical lead and mode. Drafts are deliberately separate from the website transport pipeline, use no website-version claims and cannot initiate delivery. The do-not-contact action records the existing shared lead opt-out and cancels pending followups.
+
+The owner must review the message, contact channel, recipient permission and applicable laws before manual contact. No bulk send, messaging API or production deployment is enabled. Product readiness, pricing and partnership terms must be approved before promising them to customers.
+
+Remaining: richer CRM stages, campaign-level tracking, approved product assets, controlled transport integration (if appropriate), reply handling and independent browser/runtime verification.
+
+## Reusable offers
+
+Choose **Create a reusable offer** on Product Sales to save a label, search niche, a direct or referral objective, and operator-supplied description. A new revision applies to future drafts. An existing draft remains tied to its original revision and cannot be silently reworded; the UI marks it as reused. The same business can have separate drafts for different offers, but do-not-contact is still global. These records are application data, not GitHub source. Nothing here authorizes sending.
+
+For a new direct Print Fast pilot draft, **Copy with public pilot link** optionally includes the public home page in the clipboard text. **Copy draft** still omits it. No files, private links, or messages are sent; partner drafts and unrelated offers do not get the link.
+
+The synthetic production rehearsal exercises two separate leads: Print Fast draft/review and Website Rebuild campaign history with an existing preview fixture. It verifies missing AI does not silently qualify a lead, and neither flow causes sends or deployments. It does not call live providers or prove live website generation.
+
+### Direct Counter walkthrough
+
+Lead with a short walkthrough, not an installer handoff. Use a synthetic two-page PDF, choose duplex and copy count on the customer phone, and show manual payment confirmation and operator approval. Until isolated hosting and a printer are verified, describe this as a walkthrough, not a live deployment. For an approved physical rehearsal, check that the output matches the settings and repeat clicks do not create another print job. Keep the optional overview link secondary and never replace it with a private installer. Nothing sends automatically.

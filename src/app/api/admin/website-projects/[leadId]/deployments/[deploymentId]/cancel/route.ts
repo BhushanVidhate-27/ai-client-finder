@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import {
+  DeploymentReconciliationRequired,
   getDeploymentRecord,
   isActiveDeploymentStatus,
   markDeploymentCancelled,
+  needsDeploymentProviderConfirmation,
 } from "@/lib/data/deployments";
 import { getJobController } from "@/lib/jobs/registry";
 import { getDefaultDeploymentRegistry } from "@/lib/deployment/registry";
@@ -18,7 +20,7 @@ export async function POST(
 
   const { leadId, deploymentId } = await params;
   const record = getDeploymentRecord(deploymentId);
-  if (!record) {
+  if (!record || record.leadId !== leadId) {
     return NextResponse.json({ error: "Deployment not found." }, { status: 404 });
   }
 
@@ -28,6 +30,12 @@ export async function POST(
       { status: 409 },
     );
   }
+
+  const conflict = () => NextResponse.json(
+    { error: new DeploymentReconciliationRequired().message, requiresReview: true },
+    { status: 409 },
+  );
+  if (needsDeploymentProviderConfirmation(record)) return conflict();
 
   const registry = getDefaultDeploymentRegistry();
   const adapter = registry.getAdapter(record.provider);
@@ -59,7 +67,12 @@ export async function POST(
       .catch(() => {});
   }
 
-  markDeploymentCancelled(deploymentId, { reason: "cancelled_by_user" });
+  try {
+    markDeploymentCancelled(deploymentId, { reason: "cancelled_by_user" });
+  } catch (error) {
+    if (error instanceof DeploymentReconciliationRequired) return conflict();
+    throw error;
+  }
 
   logActivity({
     action: "deployment.cancelled",
