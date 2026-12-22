@@ -6,13 +6,17 @@ import type { SalesDraft, SalesMode } from "@/lib/data/product-sales";
 
 import type { SalesOffer } from "@/lib/data/sales-offers";
 import { canIncludePrintFastOverview, formatProductSalesCopy } from "@/lib/product-sales-copy";
+import type { SalesPipeline } from "@/lib/sales-pipeline";
+import { OpportunityControls, PipelineOverview, type UpdateOpportunity } from "./pipeline";
 
 type Candidate = { placeId: string; name: string; address: string };
 const inputStyle = "w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-white";
 const actionStyle = "rounded-md border border-zinc-600 px-4 py-2 text-sm font-medium disabled:opacity-50";
 const blankVerification = { verifiedName: "", streetAddress: "", city: "", source: "", observedOn: "", placeId: "", relevance: "unknown", confirmed: false };
 
-export default function ProductSalesClient({ initialDrafts, initialOffers }: { initialDrafts: SalesDraft[]; initialOffers: SalesOffer[] }) {
+export default function ProductSalesClient({ initialDrafts, initialOffers, initialPipeline }: {
+  initialDrafts: SalesDraft[]; initialOffers: SalesOffer[]; initialPipeline: SalesPipeline;
+}) {
   const [mode, setMode] = useState<SalesMode>("print_shop");
   const [offers, setOffers] = useState(initialOffers);
   const [selectedOfferId, setSelectedOfferId] = useState("");
@@ -31,6 +35,10 @@ export default function ProductSalesClient({ initialDrafts, initialOffers }: { i
   const verificationHeading = useRef<HTMLHeadingElement>(null);
   const savedHeading = useRef<HTMLHeadingElement>(null);
   const [drafts, setDrafts] = useState(initialDrafts);
+  const [pipeline, setPipeline] = useState(initialPipeline);
+  const [filter, setFilter] = useState("");
+  const [offerFilter, setOfferFilter] = useState("");
+  const [limit, setLimit] = useState(200);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
@@ -42,6 +50,17 @@ export default function ProductSalesClient({ initialDrafts, initialOffers }: { i
     if (!response.ok) throw new Error(data.error || "Request failed");
     return data;
   }
+
+  const updateOpportunity: UpdateOpportunity = async input => {
+    setBusy(true);
+    try {
+      const data = await post(input);
+      setPipeline(data.pipeline);
+      return data;
+    } finally {
+      setBusy(false);
+    }
+  };
 
   async function search(event: FormEvent) {
     event.preventDefault(); setBusy(true); setMessage(""); setCandidates([]); setSelected(null);
@@ -58,11 +77,14 @@ export default function ProductSalesClient({ initialDrafts, initialOffers }: { i
     event.preventDefault(); if (!selected || !verification.confirmed || verification.relevance !== "fit") return;
     setBusy(true); setMessage("");
     try {
-      const { draft, reused } = await post({
-        action: "save_verified", mode, ...verification,
+      const { draft, reused, pipeline } = await post({
+        action: "save_verified", includePipeline: true, mode, ...verification,
         placeId: selected === "manual" ? verification.placeId.trim() : selected.placeId, ...profile,
       });
       setDrafts(current => [draft, ...current.filter(item => item.id !== draft.id)]);
+      setPipeline(pipeline);
+      setFilter("");
+      setOfferFilter("");
       setOpened(draft.id);
       setSelected(null);
       setMessage(reused ? "Earlier draft reopened unchanged. Nothing was sent." : "Draft saved. Nothing was sent.");
@@ -120,16 +142,26 @@ export default function ProductSalesClient({ initialDrafts, initialOffers }: { i
   async function suppress(id: string) {
     setBusy(true); setMessage("");
     try {
-      const data = await post({ action: "suppress", id });
+      const data = await post({ action: "suppress", id, includePipeline: true });
+      setPipeline(data.pipeline);
       setDrafts(data.drafts); setCandidates([]); setSelected(null); setMessage("Do-not-contact recorded across campaigns.");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Update failed."); }
     finally { setBusy(false); }
   }
 
+  // Preserve the saved-draft order (including a just-reopened draft). Older
+  // opportunities still have stage and ledger controls without loading copy.
+  const draftIndex = new Map(drafts.map((draft, index) => [draft.id, index]));
+  const query = filter.trim().toLowerCase();
+  const matches = pipeline.opportunities.filter(item =>
+    (!offerFilter || item.offerId === offerFilter) && item.verifiedName.toLowerCase().includes(query)
+  ).sort((a, b) => (draftIndex.get(a.draftId) ?? drafts.length) - (draftIndex.get(b.draftId) ?? drafts.length));
+
   return <main className="min-h-screen bg-zinc-950 text-zinc-100 px-4 py-8">
     <div className="mx-auto max-w-5xl space-y-8">
       <Link href="/" className="text-sm text-zinc-300 underline">Go to Website Rebuild leads</Link>
       <header><p className="text-sm text-red-400">Draft-only workspace</p><h1 className="text-3xl font-semibold mt-2">Print Fast sales</h1><p className="text-zinc-300 mt-2">Find print shops for the pilot or printer dealers for potential partnerships. Verify each business and prepare a draft; nothing is sent automatically.</p></header>
+      <a className="inline-block text-sm text-zinc-200 underline" href="#sales-pipeline">View sales funnel, payments and saved drafts</a>
       <section className="rounded-lg border border-zinc-800 p-4">
         <label>Offer <select className={inputStyle} value={selectedOfferId} disabled={busy} onChange={e => selectOffer(e.target.value)}>
           <option value="">Print Fast pilot presets</option>
@@ -185,12 +217,31 @@ export default function ProductSalesClient({ initialDrafts, initialOffers }: { i
         </fieldset>
         <button type="submit" disabled={busy || !verification.confirmed || verification.relevance !== "fit"} className={actionStyle}>Save draft for review</button>
       </form>}
+      <PipelineOverview pipeline={pipeline} />
       <section className="space-y-4"><h2 ref={savedHeading} tabIndex={-1} className="text-xl font-semibold">Saved drafts</h2>
+        {pipeline.opportunities.length > 0 && <div className="grid gap-3 sm:grid-cols-2">
+          <label>Find a business<input type="search" className={inputStyle} value={filter}
+            onChange={event => setFilter(event.target.value)} /></label>
+          <label>Filter opportunities by offer<select className={inputStyle} value={offerFilter}
+            onChange={event => setOfferFilter(event.target.value)}>
+            <option value="">All offers</option>
+            <option value="print_shop">Print Fast · Shop</option>
+            <option value="printer_dealer">Print Fast · Dealer</option>
+            {offers.map(offer => <option key={offer.id} value={offer.id}>{offer.name} · all revisions</option>)}
+          </select></label>
+          <p className="text-sm text-zinc-400 sm:col-span-2" aria-live="polite">{matches.length} matching opportunities. Filters do not change the funnel or totals.</p>
+        </div>}
         {drafts.length === 0 && <p className="text-zinc-400">No drafts saved yet.</p>}
-        {drafts.map(draft => <article key={draft.id} className="rounded-lg border border-zinc-800 p-4 space-y-3">
-          <div className="flex flex-wrap justify-between gap-2"><h3 className="font-semibold">{draft.verifiedName}</h3><span className="text-sm text-zinc-400">{draft.offerName ? `${draft.offerName} · v${draft.offerRevision}` : draft.mode === "print_shop" ? "Shop" : "Dealer"}</span></div>
-          <p className="text-sm text-zinc-400 break-words">Evidence: {draft.evidence}</p>
-          {draft.suppressed ? <p className="text-red-400">Do not contact — draft hidden</p> : <>
+        {matches.slice(0, limit).map(opportunity => {
+          const index = draftIndex.get(opportunity.draftId);
+          const draft = index === undefined ? null : drafts[index];
+          const offerLabel = opportunity.offerRevision
+            ? `${opportunity.offerName} · v${opportunity.offerRevision}` : opportunity.offerName;
+          return <article key={opportunity.draftId} aria-label={`${opportunity.verifiedName} · ${offerLabel}`}
+            className="rounded-lg border border-zinc-800 p-4 space-y-3 [overflow-wrap:anywhere]">
+          <div className="flex flex-wrap justify-between gap-2"><h3 className="font-semibold">{opportunity.verifiedName}</h3><span className="text-sm text-zinc-400">{offerLabel}</span></div>
+          {draft && <p className="text-sm text-zinc-400 break-words">Evidence: {draft.evidence}</p>}
+          {opportunity.suppressed || draft?.suppressed ? <p className="text-red-400">Do not contact — draft hidden</p> : draft ? <>
             <button type="button" className={actionStyle} aria-expanded={opened === draft.id} aria-controls={`draft-${draft.id}`} aria-label={`${opened === draft.id ? "Close draft" : "Open saved draft"}: ${draft.verifiedName}`} onClick={() => setOpened(opened === draft.id ? null : draft.id)}>{opened === draft.id ? "Close draft" : "Open saved draft"}</button>
             <div id={`draft-${draft.id}`} hidden={opened !== draft.id} className="space-y-3">
             <p className="font-medium">{draft.subject}</p><p className="whitespace-pre-wrap break-words text-zinc-300">{draft.body}</p>
@@ -199,8 +250,12 @@ export default function ProductSalesClient({ initialDrafts, initialOffers }: { i
             {canIncludePrintFastOverview(draft) && <button type="button" className={actionStyle} disabled={busy} onClick={() => copyDraft(draft, true)}>Copy with public pilot link</button>}
             <button type="button" className={actionStyle + " text-red-300"} disabled={busy} onClick={() => suppress(draft.id)}>Do not contact</button>
             </div></div>
-          </>}
-        </article>)}
+          </> : <p className="text-sm text-zinc-400">Older opportunity · draft outside the latest 200.</p>}
+          <OpportunityControls opportunity={opportunity} busy={busy} update={updateOpportunity} />
+        </article>;
+        })}
+        {matches.length > limit && <button type="button" className={actionStyle}
+          onClick={() => setLimit(value => value + 100)}>Show more opportunities</button>}
       </section>
     </div>
   </main>;

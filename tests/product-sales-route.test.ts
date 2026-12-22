@@ -10,7 +10,7 @@ vi.mock("@/lib/google-places", async importOriginal => ({
 }));
 vi.mock("@/lib/data/leads", () => ({ getLeadByPlaceId: mocks.lead, upsertLeadFromDiscovery: vi.fn() }));
 vi.mock("@/lib/data/outreach", () => ({ getOutreachOptOut: mocks.optedOut, recordOutreachOptOut: vi.fn() }));
-import { POST } from "@/app/api/product-sales/route";
+import { GET, POST } from "@/app/api/product-sales/route";
 import { PlacesSearchError } from "@/lib/google-places";
 
 const request = (body: unknown) => new Request("http://localhost/api/product-sales", {
@@ -30,6 +30,20 @@ describe("Product Sales search endpoint", () => {
     expect((await POST(request(sample))).status).toBe(401);
     mocks.sameOrigin.mockReturnValueOnce(false);
     expect((await POST(request(sample))).status).toBe(403);
+    expect(mocks.search).not.toHaveBeenCalled();
+  });
+
+  it("protects pipeline reads and requires same-origin authenticated ledger and stage changes", async () => {
+    mocks.auth.mockResolvedValue(false);
+    for (const query of ["view=pipeline", "history=fixture"]) {
+      expect((await GET(new Request(`http://localhost/api/product-sales?${query}`))).status).toBe(401);
+    }
+    for (const action of ["record_transaction", "set_stage"]) {
+      mocks.auth.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      mocks.sameOrigin.mockReturnValueOnce(false);
+      expect((await POST(request({ action }))).status).toBe(401);
+      expect((await POST(request({ action }))).status).toBe(403);
+    }
     expect(mocks.search).not.toHaveBeenCalled();
   });
 

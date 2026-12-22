@@ -455,6 +455,33 @@ const MIGRATIONS: Migration[] = [
         WHERE type = 'campaign_orchestration';
     `,
   },
+  {
+    version: 15,
+    sql: `
+      -- An untouched draft is already a Reviewed opportunity. Materialize
+      -- only on first edit, with a foreign key to exactly one draft table.
+      CREATE TABLE sales_opportunity_state (
+        draft_id TEXT PRIMARY KEY NOT NULL,
+        preset_id TEXT REFERENCES product_sales_drafts(id),
+        custom_id TEXT REFERENCES sales_offer_drafts(id),
+        stage TEXT NOT NULL DEFAULT 'Reviewed'
+          CHECK (stage IN ('Reviewed', 'Conversation', 'Demo', 'Proposal', 'Won', 'Lost')),
+        CHECK ((preset_id IS NOT NULL AND preset_id = draft_id AND custom_id IS NULL)
+            OR (custom_id IS NOT NULL AND custom_id = draft_id AND preset_id IS NULL))
+      );
+      CREATE TABLE sales_transactions (
+        id INTEGER PRIMARY KEY,
+        draft_id TEXT NOT NULL REFERENCES sales_opportunity_state(draft_id),
+        reference TEXT NOT NULL UNIQUE CHECK (length(reference) BETWEEN 1 AND 120),
+        kind TEXT NOT NULL CHECK (kind IN ('payment', 'refund')),
+        currency TEXT NOT NULL CHECK (currency GLOB '[A-Z][A-Z][A-Z]'),
+        amount_minor INTEGER NOT NULL CHECK (typeof(amount_minor) = 'integer'
+          AND amount_minor BETWEEN 1 AND 9007199254740991),
+        recorded_at TEXT NOT NULL
+      );
+      CREATE INDEX idx_sales_transactions_draft ON sales_transactions(draft_id, currency);
+    `,
+  },
 ];
 
 export function migrate(db: DatabaseSync): void {
@@ -488,6 +515,8 @@ export function migrate(db: DatabaseSync): void {
 export function resetDatabase(db: DatabaseSync): void {
   db.exec(`
     DROP TABLE IF EXISTS followup_runner_state;
+    DROP TABLE IF EXISTS sales_transactions;
+    DROP TABLE IF EXISTS sales_opportunity_state;
     DROP TABLE IF EXISTS sales_offer_drafts;
     DROP TABLE IF EXISTS sales_offer_revisions;
     DROP TABLE IF EXISTS sales_offers;

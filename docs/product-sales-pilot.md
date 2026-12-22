@@ -10,7 +10,11 @@ Repeat manual entries reuse a lead by normalized name, street address, and city.
 
 The owner must review the message, contact channel, recipient permission and applicable laws before manual contact. No bulk send, messaging API or production deployment is enabled. Product readiness, pricing and partnership terms must be approved before promising them to customers.
 
-Remaining work includes richer CRM stages, campaign-level tracking, approved product assets, controlled transport integration if appropriate, reply handling, and hosted verification.
+## Mobile walkthrough: opportunities and money
+
+Tap **View sales funnel, payments and saved drafts**, then find a business and filter by offer. Shop, Dealer and each reusable offer have separate opportunities. Existing and new drafts start at **Reviewed**. Reopening one keeps its stage, original revision and history. Tap **Stage & payments**, choose Reviewed, Conversation, Demo, Proposal, Won or Lost, then **Save stage**. The funnel counts each opportunity once, including older drafts beyond the latest 200.
+
+Record only money already received or returned. Choose **Payment** or **Refund**, enter the receipt amount (INR by default; `12.50` is stored as 1,250 paise), and supply a unique transaction reference. Reuse that exact reference only to retry the same entry. Changed details are rejected. Each refund needs its own reference and cannot exceed the remaining balance for that opportunity and currency. Check the history and gross payments, refunds and net separately per currency. No money moves, no message is sent, and stages do not change automatically. **Do not contact** hides copy across offers but leaves history and refunds available.
 
 ## Reusable offers
 
