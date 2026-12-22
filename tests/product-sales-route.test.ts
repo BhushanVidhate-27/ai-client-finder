@@ -4,10 +4,14 @@ vi.mock("@/lib/auth/http", () => ({
   requireAuth: mocks.auth, isSameOriginRequest: mocks.sameOrigin,
   unauthorizedResponse: () => Response.json({ error: "Unauthorized" }, { status: 401 }),
 }));
-vi.mock("@/lib/google-places", () => ({ searchPlaces: mocks.search }));
+vi.mock("@/lib/google-places", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/google-places")>(),
+  searchPlacesWithCoverage: mocks.search,
+}));
 vi.mock("@/lib/data/leads", () => ({ getLeadByPlaceId: mocks.lead, upsertLeadFromDiscovery: vi.fn() }));
 vi.mock("@/lib/data/outreach", () => ({ getOutreachOptOut: mocks.optedOut, recordOutreachOptOut: vi.fn() }));
 import { POST } from "@/app/api/product-sales/route";
+import { PlacesSearchError } from "@/lib/google-places";
 
 const request = (body: unknown) => new Request("http://localhost/api/product-sales", {
   method: "POST", body: JSON.stringify(body),
@@ -40,19 +44,35 @@ describe("Product Sales search endpoint", () => {
   });
 
   it("narrows both sales modes, trims location and filters closed and opted-out leads", async () => {
-    mocks.search.mockResolvedValue([
+    mocks.search.mockResolvedValue({ partial: false, leads: [
       { placeId: "current", businessName: "Example Print", address: "Example address", websiteUrl: "https://example.test" },
       { placeId: "closed", businessStatus: "CLOSED_PERMANENTLY" },
       { placeId: "blocked", businessName: "Opted Out Print" },
-    ]);
+    ] });
     mocks.lead.mockImplementation((id: string) => id === "blocked" ? { id: "lead-id" } : undefined);
     mocks.optedOut.mockReturnValue({ reason: "Do not contact" });
     const response = await POST(request(sample));
     expect(mocks.search).toHaveBeenNthCalledWith(1, expect.stringContaining("print"), "Pune", 3);
-    expect(await response.json()).toEqual({ candidates: [
+    expect(await response.json()).toEqual({ partial: false, candidates: [
       { placeId: "current", name: "Example Print", address: "Example address" },
     ] });
     expect((await POST(request({...sample, mode: "printer_dealer"}))).status).toBe(200);
     expect(mocks.search.mock.calls[0][0]).not.toBe(mocks.search.mock.calls[1][0]);
+  });
+
+  it("distinguishes empty results from a bounded search with filtered candidates", async () => {
+    mocks.search.mockResolvedValueOnce({ leads: [], partial: false }).mockResolvedValueOnce({
+      leads: [{ placeId: "closed", businessStatus: "CLOSED_TEMPORARILY" }],
+      partial: true, warning: "Request limit reached.",
+    });
+    expect(await (await POST(request(sample))).json()).toEqual({ candidates: [], partial: false });
+    expect(await (await POST(request(sample))).json()).toEqual({ candidates: [], partial: true, warning: "Request limit reached." });
+  });
+
+  it("surfaces actionable provider failures", async () => {
+    mocks.search.mockRejectedValue(new PlacesSearchError("Check server key or enter a business manually."));
+    const response = await POST(request(sample));
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: "Check server key or enter a business manually." });
   });
 });

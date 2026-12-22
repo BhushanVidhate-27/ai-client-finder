@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { getDb, withTransaction } from "@/lib/data/db";
-import { getLeadByPlaceId, upsertLeadFromDiscovery } from "@/lib/data/leads";
-import { getOutreachOptOut } from "@/lib/data/outreach";
+import { upsertLeadFromDiscovery } from "@/lib/data/leads";
+import { findUnsuppressedSalesLead, prepareVerifiedSalesIntake, SalesInputError } from "@/lib/data/product-sales";
 
 export class OfferInputError extends Error {}
 export class OfferConflictError extends Error {}
@@ -85,17 +85,23 @@ export function saveSalesOffer(input: Record<string, unknown>): SalesOffer {
   });
 }
 
-export function saveOfferDraft(input: Record<string, unknown>): { id: string; reused: boolean } {
+export function saveOfferDraft(input: Record<string, unknown>, structured = false): { id: string; reused: boolean } {
   if (input.confirmed !== true) throw new OfferInputError("Independently verify business fit before saving.");
-  const placeId = clean(input.placeId, 512, "place ID");
-  const name = clean(input.verifiedName, 160, "verified business name");
-  const evidence = clean(input.evidence, 1000, "verification source or note");
+  const verified = structured ? prepareVerifiedSalesIntake(input) : null;
+  const placeId = verified?.placeId ?? clean(input.placeId, 512, "place ID");
+  const name = verified?.name ?? clean(input.verifiedName, 160, "verified business name");
+  const evidence = verified?.evidence ?? clean(input.evidence, 1000, "verification source or note");
   return withTransaction(() => {
     const offer = readCurrentOffer(input.offerId, input.offerRevision);
-    const existingLead = getLeadByPlaceId(placeId);
-    if (existingLead && getOutreachOptOut(existingLead.id)) throw new OfferInputError("This business is opted out.");
+    let existingLead;
+    try {
+      existingLead = findUnsuppressedSalesLead(placeId, verified?.manualKey);
+    } catch (error) {
+      if (error instanceof SalesInputError) throw new OfferInputError(error.message);
+      throw error;
+    }
     const lead = existingLead ?? upsertLeadFromDiscovery({
-      placeId, businessName: name, address: "", googleMapsUrl: "",
+      placeId, businessName: name, address: verified?.address ?? "", googleMapsUrl: "",
       websiteUrl: undefined, internationalPhoneNumber: undefined, nationalPhoneNumber: undefined,
       rating: undefined, reviewCount: undefined, businessStatus: undefined, primaryType: undefined, types: undefined,
       qualification: { qualified: false, opportunityScore: 0, reason: "Product fit separately reviewed; website fit not assessed.", websiteAssessment: "Not assessed", qualificationStatus: "unavailable" },

@@ -10,7 +10,7 @@ export const MAX_PLACES_RESULTS = 60;
 /** Default to one billable request; the owner may explicitly enable up to three. */
 function configuredPageLimit(): number {
   const value = process.env.GOOGLE_PLACES_MAX_PAGES?.trim() || "1";
-  if (!/^[123]$/.test(value)) throw new Error("GOOGLE_PLACES_MAX_PAGES must be 1, 2, or 3.");
+  if (!/^[123]$/.test(value)) throw new PlacesSearchError("Set GOOGLE_PLACES_MAX_PAGES to 1, 2, or 3 on the server.");
   return Number(value);
 }
 
@@ -69,9 +69,22 @@ export async function searchPlaces(
   leadCount: number,
   options?: { discoveryPool?: number },
 ): Promise<Lead[]> {
+  const result = await searchPlacesWithCoverage(niche, location, leadCount, options);
+  if (result.providerError) throw result.providerError;
+  return result.leads;
+}
+
+export class PlacesSearchError extends Error {}
+
+export async function searchPlacesWithCoverage(
+  niche: string,
+  location: string,
+  leadCount: number,
+  options?: { discoveryPool?: number },
+): Promise<{ leads: Lead[]; partial: boolean; warning?: string; providerError?: PlacesSearchError }> {
   const apiKey = process.env.GOOGLE_MAPS_API_KEY;
   if (!apiKey) {
-    throw new Error("GOOGLE_MAPS_API_KEY is not configured on the server.");
+    throw new PlacesSearchError("Google Places is not configured. Set GOOGLE_MAPS_API_KEY on the server or enter a business manually.");
   }
 
   // The budget limits API requests, not just returned rows.
@@ -87,31 +100,47 @@ export async function searchPlaces(
   let pageToken: string | undefined;
 
   for (let page = 0; page < pageLimit && leads.length < poolSize; page += 1) {
-    const response = await fetch(GOOGLE_PLACES_TEXT_SEARCH_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Goog-Api-Key": apiKey,
-        "X-Goog-FieldMask": REQUIRED_FIELDS,
-      },
-      body: JSON.stringify({
-        textQuery: `${niche} in ${location}`,
-        pageSize: Math.min(MAX_PLACES_PAGE, poolSize),
-        ...(pageToken ? { pageToken } : {}),
-      }),
-      signal: AbortSignal.timeout(PLACES_TIMEOUT_MS),
-    });
-
-    if (!response.ok) {
-      // Do not log provider error bodies or tokens. Fail the search rather than
-      // silently representing a failed later page as a complete result.
-      console.error("[google-places] upstream error:", response.status);
-      throw new Error("Google Places search failed.");
+    let data: GooglePlacesResponse;
+    try {
+      const response = await fetch(GOOGLE_PLACES_TEXT_SEARCH_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Goog-Api-Key": apiKey,
+          "X-Goog-FieldMask": REQUIRED_FIELDS,
+        },
+        body: JSON.stringify({
+          textQuery: `${niche} in ${location}`,
+          pageSize: Math.min(MAX_PLACES_PAGE, poolSize),
+          ...(pageToken ? { pageToken } : {}),
+        }),
+        signal: AbortSignal.timeout(PLACES_TIMEOUT_MS),
+      });
+      if (!response.ok) {
+        console.error("[google-places] upstream error:", response.status);
+        const advice = response.status === 429 ? "Check quota or try again later."
+          : response.status === 401 || response.status === 403 ? "Check the server key, Places API access, and billing."
+          : "Check provider availability or try again.";
+        throw new PlacesSearchError(`Google Places search failed. ${advice} You can also enter a business manually.`);
+      }
+      data = await response.json();
+      if (!data || typeof data !== "object" || Array.isArray(data) ||
+          (data.places !== undefined && !Array.isArray(data.places)) ||
+          (data.nextPageToken !== undefined && typeof data.nextPageToken !== "string")) {
+        throw new Error("Invalid Places response");
+      }
+    } catch (error) {
+      const providerError = error instanceof PlacesSearchError ? error :
+        new PlacesSearchError("Google Places search failed. Check provider availability or try again, or enter a business manually.");
+      if (page === 0) throw providerError;
+      return { leads, partial: true, warning: providerError.message, providerError };
     }
-    const data: GooglePlacesResponse = await response.json();
     for (const place of data.places ?? []) {
-      const id = place.id?.trim();
+      const id = typeof place?.id === "string" ? place.id.trim() : "";
       if (!id || seenIds.has(id)) continue;
+      if (leads.length >= poolSize) {
+        return { leads, partial: true, warning: "Stopped at the candidate limit. Narrow the search for a more targeted list." };
+      }
       seenIds.add(id);
       leads.push({
         placeId: id,
@@ -127,12 +156,17 @@ export async function searchPlaces(
         primaryType: place.primaryType,
         types: place.types,
       });
-      if (leads.length >= poolSize) break;
     }
-    const next = data.nextPageToken;
-    if (!next || seenTokens.has(next)) break;
+    const next = data.nextPageToken?.trim() ? data.nextPageToken : undefined;
+    if (!next) return { leads, partial: false };
+    if (seenTokens.has(next)) {
+      return { leads, partial: true, warning: "Google Places repeated a page token. Try a more specific search or enter a business manually." };
+    }
+    if (leads.length >= poolSize || page + 1 >= pageLimit) {
+      return { leads, partial: true, warning: "More provider results were available, but the candidate or request limit was reached. Narrow the search for a more targeted list." };
+    }
     seenTokens.add(next);
     pageToken = next;
   }
-  return leads;
+  return { leads, partial: false };
 }

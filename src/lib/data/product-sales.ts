@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { getDb, withTransaction } from "@/lib/data/db";
 import { upsertLeadFromDiscovery, getLeadByPlaceId } from "@/lib/data/leads";
 import { getOutreachOptOut, recordOutreachOptOut } from "@/lib/data/outreach";
@@ -70,23 +70,76 @@ function checkedText(value: unknown, label: string, max: number): string {
   return value.trim();
 }
 
-export function saveSalesDraft(input: {
-  mode?: unknown; placeId?: unknown; verifiedName?: unknown; evidence?: unknown; confirmed?: unknown;
-}): SalesDraft {
+const manualPrefix = "sales-manual:v1:";
+
+function normalizeIdentity(value: string): string {
+  return value.normalize("NFKC").toLowerCase().trim().replace(/[.,]+(?=\s|$)/g, "").replace(/\s+/g, " ");
+}
+
+export function prepareVerifiedSalesIntake(input: Record<string, unknown>) {
+  if (input.relevance !== "fit" || input.confirmed !== true) {
+    throw new SalesInputError("Select Relevant and confirm independent verification before saving. Unknown or Not a fit cannot create a draft.");
+  }
+  const name = checkedText(input.verifiedName, "verified business name", 160);
+  const street = checkedText(input.streetAddress, "verified street address", 240);
+  const city = checkedText(input.city, "verified city", 120);
+  if (normalizeIdentity(street) === normalizeIdentity(city)) {
+    throw new SalesInputError("Enter a street address distinct from the city.");
+  }
+  const source = checkedText(input.source, "independent verification source", 500);
+  const observedOn = checkedText(input.observedOn, "observation date", 10);
+  const observed = new Date(`${observedOn}T00:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(observedOn) || !Number.isFinite(observed.getTime()) ||
+      observed.toISOString().slice(0, 10) !== observedOn) {
+    throw new SalesInputError("Enter a valid observation date.");
+  }
+  const manualKey = manualPrefix + createHash("sha256")
+    .update(JSON.stringify([name, street, city].map(normalizeIdentity))).digest("hex");
+  const knownId = input.placeId === undefined || input.placeId === "" ? undefined :
+    checkedText(input.placeId, "known Google Place ID", 512);
+  if (knownId && !/^[A-Za-z0-9_-]+$/.test(knownId)) {
+    throw new SalesInputError("Enter the already-known Google Place ID, not a URL or a manual key.");
+  }
+  const address = `${street}, ${city}`;
+  return {
+    placeId: knownId ?? manualKey, manualKey, name, address,
+    evidence: `${address} · Source: ${source} · Observed: ${observedOn} · Relevance: Relevant`,
+  };
+}
+
+export function findUnsuppressedSalesLead(placeId: string, manualKey?: string) {
+  const existing = getLeadByPlaceId(placeId);
+  // Even if a known ID is now supplied, don't let it bypass a stop already
+  // recorded under this exact verified manual identity. Do not merge records.
+  const manual = manualKey && manualKey !== placeId ? getLeadByPlaceId(manualKey) : null;
+  if ((existing && getOutreachOptOut(existing.id)) || (manual && getOutreachOptOut(manual.id))) {
+    throw new SalesInputError("This business is opted out.");
+  }
+  if (existing && manual && existing.id !== manual.id) {
+    throw new SalesInputError("The Places ID and manual address match separate records. Review the existing drafts before saving.");
+  }
+  return existing ?? manual;
+}
+
+export function saveSalesDraft(input: Record<string, unknown>, structured = false): SalesDraft {
+  return saveSalesDraftWithStatus(input, structured).draft;
+}
+
+export function saveSalesDraftWithStatus(input: Record<string, unknown>, structured = false) {
   const { mode } = input;
   if (!isSalesMode(mode) || input.confirmed !== true) {
     throw new SalesInputError("Confirm relevance and the independent business source first.");
   }
-  const placeId = checkedText(input.placeId, "place ID", 512);
-  const name = checkedText(input.verifiedName, "verified business name", 160);
-  const evidence = checkedText(input.evidence, "independent source or verification note", 1000);
+  const verified = structured ? prepareVerifiedSalesIntake(input) : null;
+  const placeId = verified?.placeId ?? checkedText(input.placeId, "place ID", 512);
+  const name = verified?.name ?? checkedText(input.verifiedName, "verified business name", 160);
+  const evidence = verified?.evidence ?? checkedText(input.evidence, "independent source or verification note", 1000);
   return withTransaction(() => {
-    const existing = getLeadByPlaceId(placeId);
-    if (existing && getOutreachOptOut(existing.id)) throw new SalesInputError("This business is opted out.");
+    const existing = findUnsuppressedSalesLead(placeId, verified?.manualKey);
     // Preserve existing website qualification. Save only operator-verified identity
     // and the canonical place ID; do not persist the raw search response here.
     const lead = existing ?? upsertLeadFromDiscovery({
-      placeId, businessName: name, address: "", googleMapsUrl: "",
+      placeId, businessName: name, address: verified?.address ?? "", googleMapsUrl: "",
       websiteUrl: undefined, internationalPhoneNumber: undefined, nationalPhoneNumber: undefined,
       rating: undefined, reviewCount: undefined, businessStatus: undefined,
       primaryType: undefined, types: undefined,
@@ -97,9 +150,10 @@ export function saveSalesDraft(input: {
       ? "Hello " + name + ",\n\nI'm developing Print Fast, a pilot that lets customers submit print orders using a shop QR code. Would you be open to a 10-minute walkthrough using a sample PDF? I can show how a customer submits a file and print settings from their phone, and how the counter reviews the job and confirms payment manually. No installation is needed for the walkthrough.\n\nIf this isn't relevant, please let me know and I won't follow up."
       : "Hello " + name + ",\n\nI'm developing Print Fast, a QR print-order pilot for print shops. Would you be open to discussing a possible referral partnership for shops you already support? No commitment is required.\n\nIf this isn't relevant, please let me know and I won't follow up.";
     const db = getDb();
-    db.prepare("INSERT OR IGNORE INTO product_sales_drafts (id, lead_id, mode, verified_name, evidence, subject, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    const result = db.prepare("INSERT OR IGNORE INTO product_sales_drafts (id, lead_id, mode, verified_name, evidence, subject, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
       .run(randomUUID(), lead.id, mode, name, evidence, subject, body, new Date().toISOString());
-    return mapDraft(db.prepare("SELECT * FROM product_sales_drafts WHERE lead_id = ? AND mode = ?").get(lead.id, mode)!);
+    const draft = mapDraft(db.prepare("SELECT * FROM product_sales_drafts WHERE lead_id = ? AND mode = ?").get(lead.id, mode)!);
+    return { draft, reused: result.changes === 0 };
   });
 }
 

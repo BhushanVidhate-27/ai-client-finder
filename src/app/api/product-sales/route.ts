@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { requireAuth, unauthorizedResponse, isSameOriginRequest } from "@/lib/auth/http";
-import { searchPlaces } from "@/lib/google-places";
+import { searchPlacesWithCoverage, PlacesSearchError } from "@/lib/google-places";
 import { getLeadByPlaceId } from "@/lib/data/leads";
 import { getOutreachOptOut } from "@/lib/data/outreach";
-import { isSalesMode, salesNiches, listSalesDrafts, saveSalesDraft, suppressSalesDraft, readOfferDraft, SalesInputError } from "@/lib/data/product-sales";
+import { isSalesMode, salesNiches, listSalesDrafts, saveSalesDraftWithStatus, suppressSalesDraft, readOfferDraft, SalesInputError } from "@/lib/data/product-sales";
 
 import { listSalesOffers, OfferConflictError, OfferInputError, readCurrentOffer, saveOfferDraft, saveSalesOffer } from "@/lib/data/sales-offers";
 
@@ -37,18 +37,22 @@ export async function POST(request: Request) {
       }
       const niche = profile?.niche ?? (isSalesMode(mode) ? salesNiches[mode] : null);
       if (!niche) throw new SalesInputError("Choose a sales mode or saved offer.");
-      const leads = await searchPlaces(niche, location.trim(), count);
+      const { leads, partial, warning } = await searchPlacesWithCoverage(niche, location.trim(), count);
       const candidates = leads.filter(lead => {
         const existing = getLeadByPlaceId(lead.placeId);
         return lead.businessStatus !== "CLOSED_PERMANENTLY" &&
           lead.businessStatus !== "CLOSED_TEMPORARILY" &&
           (!existing || !getOutreachOptOut(existing.id));
       }).map(lead => ({ placeId: lead.placeId, name: lead.businessName, address: lead.address }));
-      return NextResponse.json({ candidates });
+      return NextResponse.json({ candidates, partial, warning });
     }
-    if (body.action === "save") {
-      if (body.offerId === undefined) return NextResponse.json({ draft: saveSalesDraft(body) });
-      const result = saveOfferDraft(body);
+    if (body.action === "save" || body.action === "save_verified") {
+      const structured = body.action === "save_verified";
+      if (body.offerId === undefined) {
+        const result = saveSalesDraftWithStatus(body, structured);
+        return NextResponse.json(structured ? result : { draft: result.draft });
+      }
+      const result = saveOfferDraft(body, structured);
       return NextResponse.json({ draft: readOfferDraft(result.id), reused: result.reused });
     }
     if (body.action === "suppress") {
@@ -57,6 +61,7 @@ export async function POST(request: Request) {
     }
     throw new SalesInputError("Unknown action.");
   } catch (error) {
+    if (error instanceof PlacesSearchError) return NextResponse.json({ error: error.message }, { status: 502 });
     if (error instanceof OfferConflictError) return NextResponse.json({ error: error.message }, { status: 409 });
     if (error instanceof SalesInputError || error instanceof OfferInputError || error instanceof SyntaxError) {
       return NextResponse.json({ error: error instanceof SyntaxError ? "Invalid JSON." : error.message }, { status: 400 });

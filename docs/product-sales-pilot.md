@@ -4,9 +4,13 @@ Open **Print Fast sales** from the authenticated home screen. For **Website Rebu
 
 Independently verify a business and its relevance, then enter its verified name and verification source. Do not persist raw provider search results in this workflow; follow the applicable provider terms for any use of data. Save one draft per canonical lead and mode. Drafts are deliberately separate from the website transport pipeline, use no website-version claims and cannot initiate delivery. The do-not-contact action records the existing shared lead opt-out and cancels pending followups.
 
+For offline entry, choose **Enter business manually (no API key)**. Enter the independently verified business name, street address, city, source, and observation date. Include the building or unit if it helps identify the storefront. Relevance starts at **Unknown**. Choose **Relevant** and confirm independent verification to save. Use **Open saved draft** to review it later. **Search Google Places** is optional. A **Partial results** notice means a limit, pagination issue, or provider error left some results unread.
+
+Repeat manual entries reuse a lead by normalized name, street address, and city. If you already know the exact Google Place ID, use it consistently to share the existing lead and its do-not-contact status with Places intake. When the ID has no existing record, an exact match to an earlier verified manual entry reuses that lead. If the app finds two separate records, it blocks the save. Review the existing records before drafting or contacting.
+
 The owner must review the message, contact channel, recipient permission and applicable laws before manual contact. No bulk send, messaging API or production deployment is enabled. Product readiness, pricing and partnership terms must be approved before promising them to customers.
 
-Remaining: richer CRM stages, campaign-level tracking, approved product assets, controlled transport integration (if appropriate), reply handling and independent browser/runtime verification.
+Remaining work includes richer CRM stages, campaign-level tracking, approved product assets, controlled transport integration if appropriate, reply handling, and hosted verification.
 
 ## Reusable offers
 

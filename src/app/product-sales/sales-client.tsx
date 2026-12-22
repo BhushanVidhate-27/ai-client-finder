@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import type { SalesDraft, SalesMode } from "@/lib/data/product-sales";
 
@@ -10,6 +10,7 @@ import { canIncludePrintFastOverview, formatProductSalesCopy } from "@/lib/produ
 type Candidate = { placeId: string; name: string; address: string };
 const inputStyle = "w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-white";
 const actionStyle = "rounded-md border border-zinc-600 px-4 py-2 text-sm font-medium disabled:opacity-50";
+const blankVerification = { verifiedName: "", streetAddress: "", city: "", source: "", observedOn: "", placeId: "", relevance: "unknown", confirmed: false };
 
 export default function ProductSalesClient({ initialDrafts, initialOffers }: { initialDrafts: SalesDraft[]; initialOffers: SalesOffer[] }) {
   const [mode, setMode] = useState<SalesMode>("print_shop");
@@ -24,10 +25,11 @@ export default function ProductSalesClient({ initialDrafts, initialOffers }: { i
   const [location, setLocation] = useState("");
   const [count, setCount] = useState(20);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
-  const [selected, setSelected] = useState<Candidate | null>(null);
-  const [name, setName] = useState("");
-  const [evidence, setEvidence] = useState("");
-  const [confirmed, setConfirmed] = useState(false);
+  const [selected, setSelected] = useState<Candidate | "manual" | null>(null);
+  const [verification, setVerification] = useState(blankVerification);
+  const [opened, setOpened] = useState<string | null>(null);
+  const verificationHeading = useRef<HTMLHeadingElement>(null);
+  const savedHeading = useRef<HTMLHeadingElement>(null);
   const [drafts, setDrafts] = useState(initialDrafts);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -42,24 +44,42 @@ export default function ProductSalesClient({ initialDrafts, initialOffers }: { i
   }
 
   async function search(event: FormEvent) {
-    event.preventDefault(); setBusy(true); setMessage(""); setCandidates([]); setSelected(null); setConfirmed(false);
+    event.preventDefault(); setBusy(true); setMessage(""); setCandidates([]); setSelected(null);
     try {
       const data = await post({ action: "search", mode, location, count, ...profile });
       setCandidates(data.candidates);
-      setMessage(data.candidates.length + " candidates. Independently verify relevance before saving a draft.");
+      const result = data.candidates.length ? `${data.candidates.length} unverified candidates.` : "No eligible candidates in the returned results.";
+      setMessage(data.partial ? `Partial results. ${result} ${data.warning}` : `${result} ${data.candidates.length ? "Verify a candidate independently before drafting." : "Try another location or enter a business manually."}`);
     } catch (error) { setMessage(error instanceof Error ? error.message : "Search failed."); }
     finally { setBusy(false); }
   }
 
   async function save(event: FormEvent) {
-    event.preventDefault(); if (!selected || !confirmed) return;
+    event.preventDefault(); if (!selected || !verification.confirmed || verification.relevance !== "fit") return;
     setBusy(true); setMessage("");
     try {
-      const { draft, reused } = await post({ action: "save", mode, placeId: selected.placeId, verifiedName: name, evidence, confirmed, ...profile });
+      const { draft, reused } = await post({
+        action: "save_verified", mode, ...verification,
+        placeId: selected === "manual" ? verification.placeId.trim() : selected.placeId, ...profile,
+      });
       setDrafts(current => [draft, ...current.filter(item => item.id !== draft.id)]);
-      setSelected(null); setConfirmed(false); setMessage(reused ? "Earlier draft kept under its original offer revision. Nothing was sent." : "Draft saved. Nothing was sent.");
+      setOpened(draft.id);
+      setSelected(null);
+      setMessage(reused ? "Earlier draft reopened unchanged. Nothing was sent." : "Draft saved. Nothing was sent.");
+      savedHeading.current?.focus();
     } catch (error) { setMessage(error instanceof Error ? error.message : "Save failed."); }
     finally { setBusy(false); }
+  }
+
+  function beginVerification(candidate: Candidate | "manual") {
+    setVerification(blankVerification);
+    setSelected(candidate);
+    setMessage("");
+    requestAnimationFrame(() => verificationHeading.current?.focus());
+  }
+
+  function field<K extends keyof typeof blankVerification>(key: K, value: (typeof blankVerification)[K]) {
+    setVerification(current => ({ ...current, [key]: value }));
   }
 
   function selectOffer(value: string) {
@@ -71,7 +91,6 @@ export default function ProductSalesClient({ initialDrafts, initialOffers }: { i
     setNote(offer?.note ?? "");
     setCandidates([]);
     setSelected(null);
-    setConfirmed(false);
   }
 
   async function saveOffer(event: FormEvent) {
@@ -84,7 +103,6 @@ export default function ProductSalesClient({ initialDrafts, initialOffers }: { i
       setSelectedOfferId(offer.id);
       setCandidates([]);
       setSelected(null);
-      setConfirmed(false);
       setMessage("Offer saved. No campaign was started.");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Offer could not be saved."); }
     finally { setBusy(false); }
@@ -131,37 +149,56 @@ export default function ProductSalesClient({ initialDrafts, initialOffers }: { i
           </form>
         </details>
       </section>
-      <form onSubmit={search} className="grid gap-4 rounded-lg border border-zinc-800 p-4 sm:grid-cols-2">
-        {!currentOffer && <label>Sales mode<select className={inputStyle} value={mode} disabled={busy} onChange={e => {setMode(e.target.value as SalesMode); setCandidates([]); setSelected(null); setConfirmed(false);}}>
+      <section className="space-y-4 rounded-lg border border-zinc-800 p-4">
+        <h2 className="text-xl font-semibold">Find or enter a business</h2>
+        {!currentOffer && <label className="block">Sales mode<select className={inputStyle} value={mode} disabled={busy} onChange={e => {setMode(e.target.value as SalesMode); setCandidates([]); setSelected(null);}}>
           <option value="print_shop">Print Fast pilot for print shops</option><option value="printer_dealer">Print Fast dealer partnerships</option>
         </select></label>}
-        <label>Location<input className={inputStyle} value={location} onChange={e => setLocation(e.target.value)} required maxLength={160} disabled={busy} placeholder="Pune, India" /></label>
+        <button type="button" className={actionStyle} disabled={busy} onClick={() => beginVerification("manual")}>Enter business manually (no API key)</button>
+        <form onSubmit={search} className="grid gap-4 border-t border-zinc-800 pt-4 sm:grid-cols-2">
+        <label>Search location<input className={inputStyle} value={location} onChange={e => setLocation(e.target.value)} required maxLength={160} disabled={busy} placeholder="Pune, India" /></label>
         <label>Candidate limit<input className={inputStyle} type="number" min={1} max={60} value={count} onChange={e => setCount(Number(e.target.value))} required disabled={busy} /></label>
-        <button className={actionStyle} disabled={busy || !location.trim()} type="submit">{busy ? "Working…" : "Find candidates"}</button>
+        <button className={actionStyle} disabled={busy || !location.trim()} type="submit">Search Google Places</button>
         <p className="text-sm text-zinc-400 sm:col-span-2">Search is bounded by the configured Places API request budget. Candidate results are not verified prospects.</p>
-      </form>
+        </form>
+      </section>
       <p role="status" aria-live="polite" className="text-sm text-zinc-200">{message}</p>
-      {candidates.length > 0 && <section className="space-y-3"><h2 className="text-xl font-semibold">Candidates</h2>{candidates.map(candidate => <div key={candidate.placeId} className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-3">
-        <div><p className="font-medium">{candidate.name}</p><p className="text-sm text-zinc-400">{candidate.address}</p></div>
-        <button type="button" disabled={busy} className={actionStyle} onClick={() => {setSelected(candidate); setName(""); setEvidence(""); setConfirmed(false);}}>Review</button>
+      {candidates.length > 0 && <section className="space-y-3"><h2 className="text-xl font-semibold">Unverified candidates</h2>{candidates.map(candidate => <div key={candidate.placeId} className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-3">
+        <div className="min-w-0 break-words"><p className="font-medium">{candidate.name}</p><p className="text-sm text-zinc-400">{candidate.address}</p></div>
+        <button type="button" disabled={busy} className={actionStyle} aria-label={`Verify candidate: ${candidate.name}, ${candidate.address}`} onClick={() => beginVerification(candidate)}>Verify candidate</button>
       </div>)}</section>}
       {selected && <form onSubmit={save} className="space-y-3 rounded-lg border border-zinc-700 p-4">
-        <h2 className="text-xl font-semibold">Verify {selected.name}</h2>
-        <label className="block">Independently confirmed business name<input className={inputStyle} value={name} onChange={e => setName(e.target.value)} maxLength={160} required /></label>
-        <label className="block">Independent source or verification note<input className={inputStyle} value={evidence} onChange={e => setEvidence(e.target.value)} maxLength={1000} required placeholder="Business website, directory with permission, or direct conversation" /></label>
-        <label className="flex items-start gap-2"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />I independently verified this business and its relevance. I will check applicable contact rules and permission before sending anything.</label>
-        <button type="submit" disabled={busy || !confirmed} className={actionStyle}>Save draft for review</button>
+        <h2 ref={verificationHeading} tabIndex={-1} className="text-xl font-semibold">Verify the business</h2>
+        <p className="break-words text-sm text-zinc-400">{selected === "manual" ? "Manual entry — no provider lookup." : `Unverified candidate: ${selected.name} — ${selected.address}`}</p>
+        <fieldset disabled={busy} className="grid min-w-0 gap-3 sm:grid-cols-2">
+          <label className="block sm:col-span-2">Verified business name<input className={inputStyle} value={verification.verifiedName} onChange={e => field("verifiedName", e.target.value)} maxLength={160} required /></label>
+          <label className="block">Verified street address<input className={inputStyle} value={verification.streetAddress} onChange={e => field("streetAddress", e.target.value)} maxLength={240} required placeholder="Street and building or unit if applicable" /></label>
+          <label className="block">Verified city<input className={inputStyle} value={verification.city} onChange={e => field("city", e.target.value)} maxLength={120} required /></label>
+          <label className="block sm:col-span-2">Independent verification source<input className={inputStyle} value={verification.source} onChange={e => field("source", e.target.value)} maxLength={500} required placeholder="Business website or direct conversation" /></label>
+          <label className="block">Observation date<input type="date" className={inputStyle + " min-w-0 scheme-dark"} value={verification.observedOn} onChange={e => field("observedOn", e.target.value)} required /></label>
+          <label className="block">Relevance to this offer<select className={inputStyle} value={verification.relevance} onChange={e => field("relevance", e.target.value)} aria-describedby="sales-relevance-help">
+            <option value="unknown">Unknown</option><option value="fit">Relevant</option><option value="no_fit">Not a fit</option>
+          </select></label>
+          <p id="sales-relevance-help" className="text-sm text-zinc-400 sm:col-span-2">Only Relevant can create a draft.</p>
+          {selected === "manual" && <label className="block sm:col-span-2">Already-known Google Place ID (optional)<input className={inputStyle} value={verification.placeId} onChange={e => field("placeId", e.target.value)} maxLength={512} autoCapitalize="none" spellCheck={false} aria-describedby="sales-place-id-help" /><span id="sales-place-id-help" className="text-sm text-zinc-400">Use only an ID you already know belongs to this exact business. Do not guess.</span></label>}
+          <label className="flex items-start gap-2 sm:col-span-2"><input className="mt-1" type="checkbox" checked={verification.confirmed} onChange={e => field("confirmed", e.target.checked)} />I independently verified the business name, address and relevance. I will check contact rules and permission before sending anything.</label>
+        </fieldset>
+        <button type="submit" disabled={busy || !verification.confirmed || verification.relevance !== "fit"} className={actionStyle}>Save draft for review</button>
       </form>}
-      <section className="space-y-4"><h2 className="text-xl font-semibold">Saved drafts</h2>
+      <section className="space-y-4"><h2 ref={savedHeading} tabIndex={-1} className="text-xl font-semibold">Saved drafts</h2>
         {drafts.length === 0 && <p className="text-zinc-400">No drafts saved yet.</p>}
         {drafts.map(draft => <article key={draft.id} className="rounded-lg border border-zinc-800 p-4 space-y-3">
           <div className="flex flex-wrap justify-between gap-2"><h3 className="font-semibold">{draft.verifiedName}</h3><span className="text-sm text-zinc-400">{draft.offerName ? `${draft.offerName} · v${draft.offerRevision}` : draft.mode === "print_shop" ? "Shop" : "Dealer"}</span></div>
           <p className="text-sm text-zinc-400 break-words">Evidence: {draft.evidence}</p>
           {draft.suppressed ? <p className="text-red-400">Do not contact — draft hidden</p> : <>
+            <button type="button" className={actionStyle} aria-expanded={opened === draft.id} aria-controls={`draft-${draft.id}`} aria-label={`${opened === draft.id ? "Close draft" : "Open saved draft"}: ${draft.verifiedName}`} onClick={() => setOpened(opened === draft.id ? null : draft.id)}>{opened === draft.id ? "Close draft" : "Open saved draft"}</button>
+            <div id={`draft-${draft.id}`} hidden={opened !== draft.id} className="space-y-3">
             <p className="font-medium">{draft.subject}</p><p className="whitespace-pre-wrap break-words text-zinc-300">{draft.body}</p>
+            <div className="flex flex-wrap gap-2">
             <button type="button" className={actionStyle} disabled={busy} onClick={() => copyDraft(draft)}>Copy draft</button>
-            {canIncludePrintFastOverview(draft) && <button type="button" className={actionStyle + " ml-2"} disabled={busy} onClick={() => copyDraft(draft, true)}>Copy with public pilot link</button>}
-            <button type="button" className={actionStyle + " ml-2 text-red-300"} disabled={busy} onClick={() => suppress(draft.id)}>Do not contact</button>
+            {canIncludePrintFastOverview(draft) && <button type="button" className={actionStyle} disabled={busy} onClick={() => copyDraft(draft, true)}>Copy with public pilot link</button>}
+            <button type="button" className={actionStyle + " text-red-300"} disabled={busy} onClick={() => suppress(draft.id)}>Do not contact</button>
+            </div></div>
           </>}
         </article>)}
       </section>

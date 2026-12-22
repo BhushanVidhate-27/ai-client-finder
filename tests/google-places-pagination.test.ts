@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { searchPlaces } from "@/lib/google-places";
+import { searchPlaces, searchPlacesWithCoverage } from "@/lib/google-places";
 
 const place = (id: string) => ({ id, displayName: { text: id } });
 const batch = (start: number, count: number) =>
@@ -13,6 +13,36 @@ afterEach(() => {
 });
 
 describe("Google Places bounded pagination", () => {
+  it("offers manual entry when the server key is absent without making a request", async () => {
+    vi.stubEnv("GOOGLE_MAPS_API_KEY", "");
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    await expect(searchPlacesWithCoverage("print shop", "Pune", 20)).rejects.toThrow("enter a business manually");
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("uses pagination evidence, not a short or empty page, to report bounded coverage", async () => {
+    vi.stubEnv("GOOGLE_PLACES_MAX_PAGES", "1");
+    const fetcher = vi.fn().mockResolvedValueOnce(page([]))
+      .mockResolvedValueOnce(page([place("p1")]))
+      .mockResolvedValueOnce(page([place("p1")], "more"));
+    vi.stubGlobal("fetch", fetcher);
+    expect(await searchPlacesWithCoverage("print shop", "Pune", 50)).toEqual({ leads: [], partial: false });
+    expect(await searchPlacesWithCoverage("print shop", "Pune", 50)).toMatchObject({ partial: false });
+    expect(await searchPlacesWithCoverage("print shop", "Pune", 50)).toMatchObject({ partial: true, warning: expect.stringContaining("limit") });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps earlier sales rows on a later page error with an actionable warning", async () => {
+    vi.stubEnv("GOOGLE_PLACES_MAX_PAGES", "2");
+    const fetcher = vi.fn().mockResolvedValueOnce(page([place("p1")], "next"))
+      .mockResolvedValueOnce(new Response("", { status: 429 }));
+    vi.stubGlobal("fetch", fetcher);
+    expect(await searchPlacesWithCoverage("print shop", "Pune", 50)).toMatchObject({
+      leads: [{ placeId: "p1" }], partial: true, warning: expect.stringContaining("quota"),
+    });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
   it("defaults to one request even when 50 leads are wanted", async () => {
     vi.stubEnv("GOOGLE_PLACES_MAX_PAGES", "");
     const fetcher = vi.fn().mockResolvedValue(page(batch(1, 20), "more"));
@@ -39,7 +69,9 @@ describe("Google Places bounded pagination", () => {
     expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({
       textQuery: "print shop in Pune", pageSize: 20, pageToken: "second",
     });
-    expect(fetcher.mock.calls[0][1].headers["X-Goog-FieldMask"]).toContain("nextPageToken");
+    expect(fetcher.mock.calls[0][1].headers["X-Goog-FieldMask"]).toBe(
+      "places.id,places.displayName,places.formattedAddress,places.googleMapsUri,places.websiteUri,places.internationalPhoneNumber,places.nationalPhoneNumber,places.rating,places.userRatingCount,places.businessStatus,places.primaryType,places.types,nextPageToken",
+    );
   });
 
   it("stops on a repeated token and does not invent results", async () => {
