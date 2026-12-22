@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { getDb, withTransaction } from "@/lib/data/db";
+import { isHttpsDeploymentUrl } from "@/lib/deployment/service";
 import type { DeploymentProviderId, DeploymentStatus } from "@/lib/deployment/types";
 
 // ---------------------------------------------------------------------------
@@ -363,6 +364,281 @@ export function markDeploymentCancelled(
 /** Returns true when an active deployment exists for the project. */
 export function hasActiveDeploymentForProject(websiteProjectId: string): boolean {
   return getActiveDeploymentForProject(websiteProjectId) !== null;
+}
+
+// --------------------- operator reconciliation (Prompt 4) --------------------
+//
+// A non-mock submission that reaches `uploading` can be interrupted before the
+// provider answer is recorded. The record then holds the site's deployment
+// slot forever, because local failure is not provider evidence. These helpers
+// are the controlled way out of that hold: they act only on the *persisted*
+// provider run ID plus a verified status the operator obtained from the
+// read-only status route, they never contact a provider, never submit
+// anything, and every settle carries an audit entry written by the route.
+
+export type DeploymentReconciliationState =
+  /** No provider hold on this record (never submitted, mock, or terminal. */
+  | "not_required"
+  /** Submission attempted but no persisted run ID: the outcome is unverifiable. */
+  | "awaiting_receipt"
+  /** A persisted run ID exists; a verified terminal status can settle the hold. */
+  | "resolvable"
+  /** The record already reached a terminal state. */
+  | "settled";
+
+export interface DeploymentReconciliationEvidence {
+  deploymentId: string;
+  leadId: string;
+  provider: DeploymentProviderId;
+  status: DeploymentStatus;
+  confirmationRequired: boolean;
+  submissionAttempted: boolean;
+  reviewRequired: boolean;
+  providerDeploymentId: string | null;
+  providerRef: string | null;
+  deploymentUrl: string | null;
+  updatedAt: string;
+  /** What is still missing when the record cannot be reconciled yet. */
+  requiredEvidence: string;
+}
+
+export class DeploymentReconciliationBlocked extends Error {
+  constructor(
+    message: string,
+    public readonly evidence: DeploymentReconciliationEvidence,
+  ) {
+    super(message);
+    this.name = "DeploymentReconciliationBlocked";
+  }
+}
+
+export class DeploymentReconciliationConflict extends Error {
+  constructor(
+    message: string,
+    public readonly evidence: DeploymentReconciliationEvidence,
+  ) {
+    super(message);
+    this.name = "DeploymentReconciliationConflict";
+  }
+}
+
+const DEPLOYMENT_STATUS_CHAIN: DeploymentStatus[] = [
+  "pending",
+  "validating",
+  "uploading",
+  "building",
+  "deploying",
+  "ready",
+];
+
+/**
+ * Read-only evidence for the operator. Never adopts, releases, retries or
+ * contacts a provider. `requiredEvidence` states exactly what is still
+ * needed when the hold cannot be released yet.
+ */
+export function inspectDeploymentReconciliation(deploymentId: string): {
+  state: DeploymentReconciliationState;
+  evidence: DeploymentReconciliationEvidence;
+} {
+  const record = getDeploymentRecord(deploymentId);
+  if (!record) throw new Error(`Deployment "${deploymentId}" not found.`);
+
+  const submissionAttempted =
+    record.metadata.submissionAttempted === 1 ||
+    record.metadata.submissionAttempted === true;
+  const reviewRequired = record.metadata.reviewRequired === true;
+  const rawRef = record.metadata.providerRef;
+  const providerRef =
+    typeof rawRef === "string" && rawRef.trim() ? rawRef : null;
+
+  let state: DeploymentReconciliationState;
+  let requiredEvidence: string;
+  if (["ready", "failed", "cancelled"].includes(record.status)) {
+    state = "settled";
+    requiredEvidence = `This attempt already reached ${record.status}; there is no hold to reconcile.`;
+  } else if (!needsDeploymentProviderConfirmation(record)) {
+    state = "not_required";
+    requiredEvidence = record.provider === "mock"
+      ? "Mock deployments use the local record only."
+      : "No provider hold is active on this record; it never reached a real submission.";
+  } else if (!record.providerDeploymentId) {
+    state = "awaiting_receipt";
+    requiredEvidence =
+      "This attempt has no persisted provider run ID, so the provider outcome cannot be verified. " +
+      "Locate the run ID in the hosting dashboard; until it is recorded here, the attempt stays blocked.";
+  } else {
+    state = "resolvable";
+    requiredEvidence =
+      `A verified status for run ${record.providerDeploymentId} is required: ` +
+      "a matching ready receipt with a published HTTPS URL adopts it, a matching failed or " +
+      "cancelled receipt releases it. Any other observation keeps the hold.";
+  }
+
+  return {
+    state,
+    evidence: {
+      deploymentId: record.id,
+      leadId: record.leadId,
+      provider: record.provider,
+      status: record.status,
+      confirmationRequired: needsDeploymentProviderConfirmation(record),
+      submissionAttempted,
+      reviewRequired,
+      providerDeploymentId: record.providerDeploymentId,
+      providerRef,
+      deploymentUrl: record.deploymentUrl,
+      updatedAt: record.updatedAt,
+      requiredEvidence,
+    },
+  };
+}
+
+/** A provider observation the operator verified via the read-only status route. */
+export interface VerifiedProviderObservation {
+  providerDeploymentId: string;
+  providerStatus: DeploymentStatus;
+  url?: string | null;
+}
+
+export interface ReconcileDeploymentInput {
+  deploymentId: string;
+  action: "adopt" | "release";
+  observation: VerifiedProviderObservation;
+  /** The record version the operator inspected; guards against concurrent edits. */
+  expectedUpdatedAt: string;
+  actor: string;
+}
+
+/**
+ * Settles a held non-mock deployment from persisted identity plus a verified
+ * provider observation. All-or-nothing inside one transaction:
+ *
+ *  - the record must still be held and unchanged since inspection (CAS);
+ *  - the observation's run ID must equal the persisted run ID;
+ *  - `adopt` requires a verified ready status with a published HTTPS URL;
+ *  - `release` requires a verified terminal failed/cancelled status;
+ *  - anything else throws `DeploymentReconciliationBlocked` with the evidence
+ *    the operator still needs — uncertain state is never settled.
+ *
+ * This never calls a provider, never submits, and never clears the per-record
+ * submission fence (`metadata.submissionAttempted`).
+ */
+export function reconcileDeploymentRecord(
+  input: ReconcileDeploymentInput,
+): DeploymentRecord {
+  return withTransaction(() => {
+    const record = getDeploymentRecord(input.deploymentId);
+    if (!record) throw new Error(`Deployment "${input.deploymentId}" not found.`);
+    const { state, evidence } = inspectDeploymentReconciliation(input.deploymentId);
+
+    if (state === "awaiting_receipt") {
+      throw new DeploymentReconciliationBlocked(
+        "This submission has no provider run ID on record, so its outcome cannot be verified. Nothing was changed.",
+        evidence,
+      );
+    }
+    if (state !== "resolvable") {
+      throw new DeploymentReconciliationBlocked(
+        "There is no provider hold to reconcile on this record. Nothing was changed.",
+        evidence,
+      );
+    }
+    if (record.updatedAt !== input.expectedUpdatedAt) {
+      throw new DeploymentReconciliationConflict(
+        "This deployment changed since it was inspected. Refresh the local record and check the provider again.",
+        evidence,
+      );
+    }
+    if (input.observation.providerDeploymentId !== record.providerDeploymentId) {
+      throw new DeploymentReconciliationBlocked(
+        "The verified result does not match the persisted provider run ID. Nothing was changed.",
+        evidence,
+      );
+    }
+
+    let target: DeploymentStatus;
+    if (input.action === "adopt") {
+      if (input.observation.providerStatus !== "ready") {
+        throw new DeploymentReconciliationBlocked(
+          `The provider reports ${input.observation.providerStatus}, not a matching ready receipt. ` +
+          "Adopting requires a verified ready status with a published URL.",
+          evidence,
+        );
+      }
+      if (!isHttpsDeploymentUrl(input.observation.url ?? null)) {
+        throw new DeploymentReconciliationBlocked(
+          "Adopting requires the published HTTPS URL from the verified ready receipt.",
+          evidence,
+        );
+      }
+      target = "ready";
+    } else {
+      if (
+        input.observation.providerStatus !== "failed" &&
+        input.observation.providerStatus !== "cancelled"
+      ) {
+        throw new DeploymentReconciliationBlocked(
+          `The provider reports ${input.observation.providerStatus}. Only a terminal failed or ` +
+          "cancelled receipt proves this attempt is abandoned; nothing was released.",
+          evidence,
+        );
+      }
+      target = input.observation.providerStatus;
+    }
+
+    // Transition legality follows the hop path of the transition map; the
+    // write lands on the final state inside one transaction, so no
+    // intermediate status is ever observable.
+    if (input.action === "adopt") {
+      const from = DEPLOYMENT_STATUS_CHAIN.indexOf(record.status);
+      const to = DEPLOYMENT_STATUS_CHAIN.indexOf("ready");
+      for (let i = from; i < to; i += 1) {
+        if (!isLegalDeploymentTransition(DEPLOYMENT_STATUS_CHAIN[i], DEPLOYMENT_STATUS_CHAIN[i + 1])) {
+          throw new DeploymentTransitionError(DEPLOYMENT_STATUS_CHAIN[i], DEPLOYMENT_STATUS_CHAIN[i + 1]);
+        }
+      }
+    } else if (!isLegalDeploymentTransition(record.status, target)) {
+      throw new DeploymentTransitionError(record.status, target);
+    }
+
+    const now = new Date().toISOString();
+    const metadata = {
+      ...record.metadata,
+      reviewRequired: false,
+      reconciliation: {
+        action: input.action,
+        actor: input.actor,
+        at: now,
+        providerStatus: input.observation.providerStatus,
+        providerDeploymentId: record.providerDeploymentId,
+      },
+    };
+    const result = getDb().prepare(
+      `UPDATE deployments
+         SET status = ?, deployment_url = ?, failure_reason = ?, metadata_json = ?, updated_at = ?
+       WHERE id = ? AND status = ? AND updated_at = ?`,
+    ).run(
+      target,
+      input.action === "adopt"
+        ? (input.observation.url ?? null)
+        : record.deploymentUrl,
+      input.action === "adopt"
+        ? null
+        : `Released by operator reconciliation: provider confirmed ${input.observation.providerStatus} for run ${record.providerDeploymentId}.`,
+      JSON.stringify(metadata),
+      now,
+      record.id,
+      record.status,
+      input.expectedUpdatedAt,
+    );
+    if (Number(result.changes) !== 1) {
+      throw new DeploymentReconciliationConflict(
+        "This deployment changed while reconciling. Refresh and review it again.",
+        evidence,
+      );
+    }
+    return getDeploymentRecord(record.id)!;
+  });
 }
 
 /** Re-export used by tests to assert the DB-level guard is not bypassable. */

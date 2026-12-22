@@ -610,6 +610,59 @@ function CampaignDetailPane({
   onRefresh: () => void;
   onSelectLead: (id: string) => void;
 }) {
+  const [reconcileBusy, setReconcileBusy] = useState(false);
+  const [reconcileNote, setReconcileNote] = useState<{
+    kind: "ok" | "error";
+    text: string;
+    claims?: Array<{ jobId: string; reason: string; heartbeatAgeMs: number | null }>;
+  } | null>(null);
+
+  const releaseExecutionClaim = async () => {
+    setReconcileBusy(true);
+    setReconcileNote(null);
+    try {
+      const response = await fetch(
+        `/api/admin/history/campaigns/${encodeURIComponent(campaign.id)}/reconcile`,
+        { method: "POST" },
+      );
+      const data = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        released?: Array<{ jobId: string; reason: string; heartbeatAgeMs: number | null }>;
+        claims?: Array<{ jobId: string; reason: string; heartbeatAgeMs: number | null }>;
+      };
+      if (!response.ok) {
+        setReconcileNote({
+          kind: "error",
+          text: data.error ?? "Reconciliation was blocked. Refresh and review the claim.",
+          claims: data.claims,
+        });
+      } else {
+        setReconcileNote({
+          kind: "ok",
+          text: `Released ${data.released?.length ?? 0} orphaned execution claim(s). No work was retried and no provider was contacted.`,
+          claims: data.released,
+        });
+        onRefresh();
+      }
+    } catch {
+      setReconcileNote({
+        kind: "error",
+        text: "Could not reach the reconciliation endpoint. Refresh and try again.",
+      });
+    } finally {
+      setReconcileBusy(false);
+    }
+  };
+
+  const claimLabel = (claim: { jobId: string; reason: string; heartbeatAgeMs: number | null }) =>
+    `${claim.jobId.slice(0, 8)} · ${claim.reason} · ${
+      claim.heartbeatAgeMs === null
+        ? "no heartbeat"
+        : claim.heartbeatAgeMs < 0
+          ? "heartbeat ahead of clock"
+          : `${Math.round(claim.heartbeatAgeMs / 1000)}s old`
+    }`;
+
   return (
     <div className="space-y-6">
       <div>
@@ -640,9 +693,50 @@ function CampaignDetailPane({
               ? "Worker status needs review. Another run is blocked until existing work is reconciled."
               : "No active execution is holding this campaign."}
         </p>
-        <button type="button" onClick={onRefresh} className="mt-2 text-sm font-medium text-blue-700">
-          Refresh campaign status
-        </button>
+        <div className="mt-2 flex flex-wrap items-center gap-3">
+          <button type="button" onClick={onRefresh} className="text-sm font-medium text-blue-700">
+            Refresh campaign status
+          </button>
+          {executionGuard === "needs_review" ? (
+            <button
+              type="button"
+              onClick={() => void releaseExecutionClaim()}
+              disabled={reconcileBusy || campaign.status !== "stopped"}
+              className="rounded-md border border-amber-300 px-2 py-1 text-xs font-medium text-amber-800 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50"
+              title={
+                campaign.status !== "stopped"
+                  ? "Stop the campaign first, then release its orphaned claim."
+                  : "Release only provably stale execution claims after review."
+              }
+            >
+              {reconcileBusy ? "Reconciling…" : "Release orphaned execution claim"}
+            </button>
+          ) : null}
+        </div>
+        {campaign.status !== "stopped" && executionGuard === "needs_review" ? (
+          <p className="mt-1 text-xs text-gray-500">
+            Stop the campaign before releasing its execution claim.
+          </p>
+        ) : null}
+        {reconcileNote ? (
+          <div
+            role="status"
+            className={`mt-2 rounded-md border p-2 text-xs ${
+              reconcileNote.kind === "ok"
+                ? "border-green-200 bg-green-50 text-green-800"
+                : "border-amber-200 bg-amber-50 text-amber-800"
+            }`}
+          >
+            <p>{reconcileNote.text}</p>
+            {reconcileNote.claims && reconcileNote.claims.length > 0 ? (
+              <ul className="mt-1 list-inside list-disc space-y-0.5">
+                {reconcileNote.claims.map((claim) => (
+                  <li key={claim.jobId}>{claimLabel(claim)}</li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        ) : null}
       </section>
 
       <div>
@@ -1255,7 +1349,9 @@ function DeploymentSection({
               </span>
               {deployment.confirmationRequired ? (
                 <p className="w-full text-xs text-amber-800">
-                  Hosting outcome needs confirmation. Checking does not release this deployment for retry.
+                  Hosting outcome needs confirmation. Checking does not release this deployment for
+                  retry; after a matching check you can adopt the verified result or release the
+                  verified attempt.
                 </p>
               ) : null}
               {deployment.provider !== "mock" ? (
@@ -1263,6 +1359,8 @@ function DeploymentSection({
                   key={JSON.stringify([leadId, deployment.id, deployment.updatedAt])}
                   leadId={leadId}
                   deploymentId={deployment.id}
+                  confirmationRequired={deployment.confirmationRequired}
+                  onReconciled={onRefresh}
                 />
               ) : null}
             </li>

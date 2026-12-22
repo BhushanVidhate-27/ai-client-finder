@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { getDb } from "@/lib/data/db";
+import { getDb, withTransaction } from "@/lib/data/db";
 
 export type JobStatus =
   | "queued"
@@ -170,6 +170,160 @@ export function hasOtherActiveCampaignExecution(
      AND type = 'campaign_orchestration' AND status IN ${ACTIVE_CAMPAIGN_STATES}
      LIMIT 1`,
   ).get(campaignId, owningJobId));
+}
+
+// --------------------- operator reconciliation (Prompt 4) --------------------
+//
+// A worker that disappears during a deployment leaves its campaign_orchestration
+// row in an active state forever, because `interruptStaleJobs` deliberately
+// never touches campaign claims. The guard above reports that as `needs_review`
+// but never releases it: an expired or missing signal is not proof that an
+// in-flight run stopped. These helpers are the controlled release path — they
+// only ever act on claims that are *provably* stale, they never start, retry or
+// resubmit anything, and every release is reported as evidence for the operator.
+
+export type CampaignClaimReason =
+  /** Heartbeat present but younger than the review window: a worker may live. */
+  | "live"
+  /** Heartbeat absent (legacy row) and untouched for the review window. */
+  | "missing"
+  /** Heartbeat present and at least the review window old. */
+  | "stale"
+  /** Heartbeat present but unreadable; staleness cannot be proven. */
+  | "invalid";
+
+export interface CampaignClaimEvidence {
+  jobId: string;
+  status: JobStatus;
+  reason: CampaignClaimReason;
+  heartbeatAt: number | null;
+  heartbeatAgeMs: number | null;
+  updatedAt: string;
+}
+
+export class CampaignReconciliationBlocked extends Error {
+  constructor(message: string, public readonly claims: CampaignClaimEvidence[]) {
+    super(message);
+    this.name = "CampaignReconciliationBlocked";
+  }
+}
+
+const CAMPAIGN_CLAIM_SELECT = `
+  SELECT id, status, campaign_heartbeat_at, updated_at FROM agent_jobs
+  WHERE campaign_id = ? AND type = 'campaign_orchestration'
+    AND status IN ${ACTIVE_CAMPAIGN_STATES}
+  ORDER BY created_at, id`;
+
+function classifyCampaignClaim(
+  row: Record<string, unknown>,
+  now: number,
+): CampaignClaimEvidence {
+  const raw = row.campaign_heartbeat_at;
+  const updatedAt = String(row.updated_at);
+  const touchedAt = Date.parse(updatedAt);
+  const touchedAge = Number.isFinite(touchedAt) ? now - touchedAt : Number.NaN;
+  let heartbeatAt: number | null = null;
+  let heartbeatAgeMs: number | null = null;
+  let reason: CampaignClaimReason;
+
+  if (raw === null || raw === undefined) {
+    // Legacy rows predate the heartbeat column; a recently touched one may be
+    // a claim that was only just created, so treat it as live until it ages.
+    reason = !Number.isFinite(touchedAge) ? "invalid"
+      : touchedAge < CAMPAIGN_HEARTBEAT_MAX_AGE_MS ? "live"
+        : "missing";
+  } else if (typeof raw === "number" && Number.isSafeInteger(raw) && raw >= 0) {
+    heartbeatAt = raw;
+    heartbeatAgeMs = now - raw;
+    // A future timestamp is not stale either: it cannot be renewed and may
+    // belong to a worker whose clock has not caught up yet.
+    reason = heartbeatAgeMs < CAMPAIGN_HEARTBEAT_MAX_AGE_MS ? "live" : "stale";
+  } else {
+    reason = "invalid";
+  }
+
+  return {
+    jobId: String(row.id),
+    status: String(row.status) as JobStatus,
+    reason,
+    heartbeatAt,
+    heartbeatAgeMs,
+    updatedAt,
+  };
+}
+
+/** Read-only evidence for the operator. Never releases, retries or contacts anything. */
+export function inspectCampaignExecutionClaims(
+  campaignId: string,
+  now = Date.now(),
+): CampaignClaimEvidence[] {
+  const rows = getDb().prepare(CAMPAIGN_CLAIM_SELECT).all(campaignId) as Array<Record<string, unknown>>;
+  return rows.map((row) => classifyCampaignClaim(row, now));
+}
+
+export function isReleasableClaim(claim: CampaignClaimEvidence): boolean {
+  return claim.reason === "stale" || claim.reason === "missing";
+}
+
+/**
+ * Releases every provably orphaned campaign execution claim in one guarded
+ * write. All-or-nothing: if a single claim still carries a live, unreadable or
+ * just-touched signal, nothing is released and the evidence is thrown back.
+ *
+ * Preconditions (enforced by the authenticated route): the campaign is stopped,
+ * so releasing a claim can never race a second execution into the same run.
+ * The statement re-checks staleness in its WHERE clause, so a claim that is
+ * renewed between the read and the write is skipped and the whole release is
+ * rolled back instead of half-applied.
+ */
+export function reconcileOrphanedCampaignExecution(
+  campaignId: string,
+  now = Date.now(),
+): CampaignClaimEvidence[] {
+  return withTransaction(() => {
+    const claims = inspectCampaignExecutionClaims(campaignId, now);
+    if (claims.length === 0) {
+      throw new CampaignReconciliationBlocked(
+        "No active execution claim is holding this campaign.",
+        claims,
+      );
+    }
+    const blocking = claims.filter((claim) => !isReleasableClaim(claim));
+    if (blocking.length > 0) {
+      throw new CampaignReconciliationBlocked(
+        blocking.some((claim) => claim.reason === "invalid")
+          ? "An execution claim has an unreadable heartbeat. Preserve the database and inspect it before any recovery."
+          : "A recent worker signal is present, so a live execution may still be running. Nothing was released.",
+        claims,
+      );
+    }
+
+    const releasedAt = new Date(now).toISOString();
+    const cutoff = now - CAMPAIGN_HEARTBEAT_MAX_AGE_MS;
+    const result = getDb().prepare(
+      `UPDATE agent_jobs
+         SET status = 'interrupted', current_step = ?, stopped_at = ?, error = ?, updated_at = ?
+       WHERE campaign_id = ? AND type = 'campaign_orchestration'
+         AND status IN ${ACTIVE_CAMPAIGN_STATES}
+         AND ((campaign_heartbeat_at IS NOT NULL AND campaign_heartbeat_at <= ?)
+           OR (campaign_heartbeat_at IS NULL AND updated_at <= ?))`,
+    ).run(
+      "execution claim released by operator reconciliation",
+      releasedAt,
+      "Orphaned campaign execution released after operator review; no provider call or retry was made.",
+      releasedAt,
+      campaignId,
+      cutoff,
+      new Date(cutoff).toISOString(),
+    );
+    if (Number(result.changes) !== claims.length) {
+      throw new CampaignReconciliationBlocked(
+        "The execution claims changed while reconciling. Refresh and review them again.",
+        claims,
+      );
+    }
+    return claims;
+  });
 }
 
 export function getJob(id: string): AgentJobRow | null {

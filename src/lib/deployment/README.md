@@ -90,7 +90,8 @@ resolved provider adapter and state dependencies.
 - `POST /api/admin/website-projects/[leadId]/deployments` — body `{provider, versionId}`.
 - `GET  /api/admin/website-projects/[leadId]/deployments` — list for a lead.
 - `GET  /api/admin/website-projects/[leadId]/deployments/[deploymentId]` — one record.
-- `GET  /api/admin/website-projects/[leadId]/deployments/[deploymentId]/status` — one read-only provider observation for the exact receipt. In History, use **Check hosting status**. The result does not adopt a URL, change the local record, or release a hold; use **Refresh local deployment records** to reload saved state.
+- `GET  /api/admin/website-projects/[leadId]/deployments/[deploymentId]/status` — one read-only provider observation for the exact receipt. In History, use **Check hosting status**. The result does not adopt a URL, change the local record, or release a hold; it returns the persisted receipt and the observed provider URL as evidence, and **Refresh local deployment records** reloads saved state.
+- `POST /api/admin/website-projects/[leadId]/deployments/[deploymentId]/reconcile` — body `{action: "adopt" | "release", expectedUpdatedAt, observation: {providerDeploymentId, providerStatus, url}}`. Settles a held non-mock submission from persisted identity plus the operator's verified status observation: `adopt` requires a matching ready receipt with a published HTTPS URL, `release` requires a matching terminal failed/cancelled receipt. Re-validates the run ID and the inspected record version in one transaction; anything uncertain returns 409 with the evidence required for resolution. Never contacts a provider, submits, or clears the submission fence.
 - `POST /api/admin/website-projects/[leadId]/deployments/[deploymentId]/cancel`.
 - `GET  /api/admin/deployment/providers` — configured providers + connection state.
 - History lead detail includes `deployments`.
@@ -99,5 +100,8 @@ resolved provider adapter and state dependencies.
 
 `/history?lead=<id>` → Lead detail pane → **Deploy** section: provider select,
 Deploy (runs the flow in the job queue), live status badges, Cancel while a
-deployment is active, and the review link once `ready`. `/home` leads table has
-a **Deploy** link into that panel.
+deployment is active, and the review link once `ready`. After **Check
+hosting status** returns a matching receipt on a held record, the same block
+offers **Adopt verified result** (ready receipt) or **Release verified
+attempt** (terminal failed/cancelled receipt). `/home` leads table has a
+**Deploy** link into that panel.

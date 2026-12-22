@@ -9,6 +9,10 @@ import { DeploymentNotConfiguredError, DeploymentReceiptMismatchError } from "@/
 import { getDefaultDeploymentRegistry } from "@/lib/deployment/registry";
 import { isHttpsDeploymentUrl, readMatchedDeploymentStatus } from "@/lib/deployment/service";
 import type { DeploymentStatus } from "@/lib/deployment/types";
+import {
+  createVerifiedDeploymentObservation,
+  type DeploymentObservationPayload,
+} from "@/lib/deployment/verification";
 import { requireAuth } from "@/lib/auth/http";
 
 const checkMessages = {
@@ -26,6 +30,9 @@ function statusResponse(
   row: DeploymentRecord,
   providerCheck: keyof typeof checkMessages,
   providerStatus: DeploymentStatus | null = null,
+  providerUrl: string | null = null,
+  observationToken: string | null = null,
+  observationSignature: string | null = null,
 ) {
   return NextResponse.json({
     deploymentId: row.id,
@@ -35,6 +42,18 @@ function statusResponse(
     providerCheck,
     providerStatus,
     providerMessage: checkMessages[providerCheck],
+    // Evidence for the operator: the persisted run ID and, when the provider
+    // answered with a matching receipt, the URL it reported. Neither is
+    // written back by this route.
+    receipt: row.providerDeploymentId,
+    providerUrl,
+    // A short-lived server-signed receipt binding this exact observation to
+    // the deployment, run ID and record version the operator inspected. The
+    // reconcile route accepts only this signed receipt — never a
+    // browser-supplied status or URL — so a forged request cannot falsely
+    // mark a deployment ready or failed.
+    observationToken,
+    observationSignature,
   }, { headers: { "Cache-Control": "no-store" } });
 }
 
@@ -70,6 +89,7 @@ export async function GET(
 
   let check: keyof typeof checkMessages;
   let providerStatus: DeploymentStatus | null = null;
+  let observedUrl: string | null = null;
   try {
     const snapshot = await readMatchedDeploymentStatus(adapter, {
       providerDeploymentId: record.providerDeploymentId,
@@ -82,12 +102,15 @@ export async function GET(
     } else {
       check = "matched";
       providerStatus = snapshot.status;
+      observedUrl = snapshot.url ?? null;
     }
   } catch (error) {
     check = error instanceof DeploymentReceiptMismatchError ? "mismatch"
       : error instanceof DeploymentNotConfiguredError ? "not_configured"
         : "unavailable";
   }
+  let observationToken: string | null = null;
+  let observationSignature: string | null = null;
   // A point-in-time observation cannot reconcile a record that changed during
   // the request. The route never adopts the provider URL or updates any row.
   const latest = getDeploymentRecord(deploymentId);
@@ -98,5 +121,16 @@ export async function GET(
       latest.deploymentUrl !== record.deploymentUrl || readProviderRef(latest) !== providerRef) {
     return statusResponse(latest, "changed");
   }
-  return statusResponse(latest, check, providerStatus);
+  if (check === "matched" && latest.providerDeploymentId) {
+    const observation: Omit<DeploymentObservationPayload, "issuedAt"> = {
+      deploymentId: latest.id,
+      providerDeploymentId: latest.providerDeploymentId,
+      providerStatus: providerStatus!,
+      url: observedUrl,
+      expectedUpdatedAt: latest.updatedAt,
+    };
+    ({ receipt: observationToken, signature: observationSignature } =
+      createVerifiedDeploymentObservation(observation));
+  }
+  return statusResponse(latest, check, providerStatus, observedUrl, observationToken, observationSignature);
 }

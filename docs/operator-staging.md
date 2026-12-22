@@ -167,8 +167,15 @@ ambiguous campaign run. If a worker disappeared during a deployment, do
 not retry it or change the database manually. Stop the campaign, preserve
 the database and inspect the existing job, deployment record and provider
 receipt before deciding how to recover. A controlled reconciliation flow
-is still needed to release an orphaned active campaign safely. This change
-does not add automatic retries, send email, or verify any live provider.
+is available for this: in **History**, select the stopped campaign and use
+**Release orphaned execution claim**. The server re-reads every active
+execution claim inside one transaction and releases only claims whose
+signal is provably stale (at least 45 seconds old) or absent on a row
+untouched for that window; a recent, unreadable or concurrently renewed
+signal keeps the state blocked and returns the claim evidence (job ID,
+reason, heartbeat age) without changing anything. Every release is
+audited in Activity with the operator identity and released job IDs, and
+never starts, retries, sends email or contacts a provider.
 
 In **History**, select a campaign and use **Refresh campaign status** to check
 its execution guard. A live worker renews a database signal every 15 seconds.
@@ -192,8 +199,22 @@ If History says provider reconciliation is required, inspect the exact
 existing attempt and provider receipt; do not start a replacement or
 edit the database. The read-only status route requires a known run ID to
 check the provider. No run ID means the app cannot verify whether the
-provider accepted it. This slice adds a hold, not a manual mechanism
-to adopt an existing deployment or release a verified abandoned attempt.
+provider accepted it, so that attempt stays blocked and the evidence
+required for resolution (the persisted run ID from the hosting dashboard)
+is shown with the record.
+
+A matching check now also enables a controlled settlement: **Adopt
+verified result** applies only to a verified ready receipt and settles the
+record to ready with the published HTTPS URL; **Release verified attempt**
+applies only to a verified terminal failed or cancelled receipt and
+releases the hold without adopting anything. The server re-validates the
+observation against the persisted run ID and the record version that was
+inspected, inside one transaction; a mismatched run ID, an in-progress or
+unreachable provider status, a record that changed during review, or a
+missing run ID keeps the hold in place and returns the required evidence.
+Both actions are audited in Activity with the operator identity, never
+call a provider, never submit again, and never clear the record's
+submission fence.
 
 The read-only provider check now compares the returned deployment ID
 against the persisted ID. It distinguishes absent credentials, missing
