@@ -83,7 +83,7 @@ describe("signed deployment observations (Prompt 4 hardening)", () => {
 
   it("rejects invalid statuses and missing fields", () => {
     expect(() =>
-      createVerifiedDeploymentObservation({ ...basePayload, providerStatus: "teleporting" as any }),
+      createVerifiedDeploymentObservation({ ...basePayload, providerStatus: "teleporting" }),
     ).not.toThrow(); // signing accepts anything the caller passes
     const { receipt, signature } = createVerifiedDeploymentObservation({
       ...basePayload,

@@ -25,7 +25,6 @@ import {
   needsDeploymentProviderConfirmation,
   reconcileDeploymentRecord,
   updateDeploymentRecord,
-  type VerifiedProviderObservation,
 } from "@/lib/data/deployments";
 import type { DeploymentStatus } from "@/lib/deployment/types";
 import { resetDatabase } from "@/lib/data/schema";
@@ -164,15 +163,6 @@ function seedHeldDeployment(
     },
   });
 }
-
-const readyObservation = (
-  overrides: Partial<VerifiedProviderObservation> = {},
-): VerifiedProviderObservation => ({
-  providerDeploymentId: "fixture-run",
-  providerStatus: "ready",
-  url: "https://fixture.example.test",
-  ...overrides,
-});
 
 /**
  * Build a genuine server-signed receipt for a deployment observation, as the

@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { isSameOriginRequest, requireAuth, unauthorizedResponse } from "@/lib/auth/http";
 import {
-  DEPLOYMENT_STATUSES,
   DeploymentReconciliationBlocked,
   DeploymentReconciliationConflict,
   getDeploymentRecord,

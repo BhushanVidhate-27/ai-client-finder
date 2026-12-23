@@ -40,4 +40,19 @@ describe("scheduled follow-up endpoint", () => {
     finish([]);
     expect((await first).status).toBe(200);
   });
+  it("reports a lease lost during the run instead of recording a false success", async () => {
+    const { getDb } = await import("@/lib/data/db");
+    const { finishFollowUpLease } = await import("@/lib/data/followup-runner-state");
+    run.mockImplementationOnce(async () => {
+      // Simulate the lease expiring (or being reclaimed) while the cycle runs.
+      const row = getDb().prepare(
+        "SELECT lease_id FROM followup_runner_state WHERE id = 1",
+      ).get() as { lease_id: string };
+      finishFollowUpLease(row.lease_id, "failed", null);
+      return ["draft-id"];
+    });
+    const response = await POST(request());
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "Runner lease lost" });
+  });
 });
