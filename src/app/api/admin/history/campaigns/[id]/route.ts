@@ -11,7 +11,7 @@ import {
 } from "@/lib/data/leads";
 import { listActivity } from "@/lib/data/activity";
 import { getCampaignExecutionGuard } from "@/lib/data/jobs";
-import { requireAuth, unauthorizedResponse } from "@/lib/auth/http";
+import { noStoreJson, requireAuth, unauthorizedResponse } from "@/lib/auth/http";
 
 export async function GET(
   request: Request,
@@ -23,7 +23,7 @@ export async function GET(
   const { id } = await params;
   const campaign = getCampaign(id);
   if (!campaign) {
-    return NextResponse.json({ error: "Campaign not found." }, { status: 404 });
+    return noStoreJson({ error: "Campaign not found." }, 404);
   }
 
   const leads: LeadView[] = [];

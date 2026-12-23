@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { isSameOriginRequest, requireAuth, unauthorizedResponse } from "@/lib/auth/http";
+import { isSameOriginRequest, noStoreJson, requireAuth, unauthorizedResponse } from "@/lib/auth/http";
 import { getCampaign } from "@/lib/data/campaigns";
 import {
   CampaignReconciliationBlocked,
@@ -30,13 +30,13 @@ export async function POST(
   const sessionUser = await requireAuth(request);
   if (!sessionUser) return unauthorizedResponse();
   if (!isSameOriginRequest(request)) {
-    return NextResponse.json({ error: "Forbidden." }, { status: 403 });
+    return noStoreJson({ error: "Forbidden." }, 403);
   }
 
   const { id } = await params;
   const campaign = getCampaign(id);
   if (!campaign) {
-    return NextResponse.json({ error: "Campaign not found." }, { status: 404 });
+    return noStoreJson({ error: "Campaign not found." }, 404);
   }
 
   // The runbook order is stop, then inspect, then recover: releasing a claim

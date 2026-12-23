@@ -1,4 +1,3 @@
-import { NextResponse } from "next/server";
 import { getOutreachSequenceStop } from "@/lib/data/followups";
 import { getLeadById } from "@/lib/data/leads";
 import {
@@ -13,7 +12,7 @@ import {
 } from "@/lib/outreach-safety/safety";
 import { evaluateTransportSafety } from "@/lib/transport-safety";
 import { isResendProviderReady } from "@/lib/email-transport/config";
-import { requireAuth, unauthorizedResponse } from "@/lib/auth/http";
+import { noStoreJson, requireAuth, unauthorizedResponse } from "@/lib/auth/http";
 
 export const dynamic = "force-dynamic";
 
@@ -57,32 +56,20 @@ export async function GET(request: Request) {
   const prospectId = url.searchParams.get("prospectId") ?? "";
   const draftId = url.searchParams.get("draftId") ?? "";
   if (!prospectId || !draftId) {
-    return NextResponse.json(
-      { error: "prospectId and draftId are required." },
-      { status: 400 },
-    );
+    return noStoreJson({ error: "prospectId and draftId are required." }, 400);
   }
 
   const lead = getLeadById(prospectId);
   if (!lead) {
-    return NextResponse.json(
-      { error: "Prospect not found." },
-      { status: 404 },
-    );
+    return noStoreJson({ error: "Prospect not found." }, 404);
   }
 
   const draft = getOutreachDraft(draftId);
   if (!draft) {
-    return NextResponse.json(
-      { error: "Draft not found." },
-      { status: 404 },
-    );
+    return noStoreJson({ error: "Draft not found." }, 404);
   }
   if (draft.leadId !== prospectId) {
-    return NextResponse.json(
-      { error: "Draft does not belong to this prospect." },
-      { status: 422 },
-    );
+    return noStoreJson({ error: "Draft does not belong to this prospect." }, 422);
   }
 
   const contact = lead.contactDiscovery;
@@ -163,7 +150,7 @@ export async function GET(request: Request) {
       })),
   ];
 
-  return NextResponse.json({
+  return noStoreJson({
     ok: true,
     ready,
     result: ready ? "READY" : "NOT_READY",

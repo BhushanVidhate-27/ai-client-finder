@@ -1,6 +1,5 @@
-import { NextResponse } from "next/server";
 import { listCampaigns, campaignLeadCounts } from "@/lib/data/campaigns";
-import { requireAuth, unauthorizedResponse } from "@/lib/auth/http";
+import { noStoreJson, requireAuth, unauthorizedResponse } from "@/lib/auth/http";
 
 export async function GET(request: Request) {
   const sessionUser = await requireAuth(request);
@@ -8,7 +7,7 @@ export async function GET(request: Request) {
 
   const campaigns = listCampaigns(200);
   const counts = campaignLeadCounts(campaigns.map((c) => c.id));
-  return NextResponse.json({
+  return noStoreJson({
     campaigns: campaigns.map((campaign) => ({
       ...campaign,
       leadCount: counts.get(campaign.id) ?? 0,

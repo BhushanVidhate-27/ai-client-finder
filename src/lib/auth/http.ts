@@ -46,3 +46,17 @@ export function unauthorizedResponse(): NextResponse {
     { status: 401, headers: { "Cache-Control": "private, no-store" } },
   );
 }
+
+/**
+ * JSON response that is never cacheable by any shared or browser cache.
+ * The proxy already stamps `private, no-store` on responses it matches, but
+ * handlers must not depend on it (asset paths with dots bypass the proxy
+ * matcher, and proxy config may change), so every data-bearing response
+ * carries the header itself.
+ */
+export function noStoreJson(body: unknown, status = 200): NextResponse {
+  return NextResponse.json(
+    body,
+    { status, headers: { "Cache-Control": "private, no-store" } },
+  );
+}

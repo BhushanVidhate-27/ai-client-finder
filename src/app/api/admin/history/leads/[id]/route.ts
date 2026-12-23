@@ -11,7 +11,7 @@ import { listWebsiteVersions } from "@/lib/data/websites";
 import { listJobsByLead } from "@/lib/data/jobs";
 import { listDeploymentRecordsByLead, needsDeploymentProviderConfirmation } from "@/lib/data/deployments";
 import { listActivity } from "@/lib/data/activity";
-import { requireAuth, unauthorizedResponse } from "@/lib/auth/http";
+import { noStoreJson, requireAuth, unauthorizedResponse } from "@/lib/auth/http";
 import {
   listOutreachDraftsByLead,
   listOutreachApprovalsByLead,
@@ -29,7 +29,7 @@ export async function GET(
   const { id } = await params;
   const stored = getLeadById(id);
   if (!stored) {
-    return NextResponse.json({ error: "Lead not found." }, { status: 404 });
+    return noStoreJson({ error: "Lead not found." }, 404);
   }
 
   const campaignIds = listCampaignIdsByLeadId(id);
