@@ -306,3 +306,23 @@ scripts/operator-edge-check.mjs`, enable the follow-up runner with its
 bearer secret, and test one bounded Places query and the agreed AI
 provider request with explicit cost caps. No hosted action has been
 performed; all rehearsals above were loopback and local only.
+
+### Prompt 7 staging validation — scope record and blockers
+
+No hosted action has been executed. Per the prompt, only separately approved
+scopes may run; all unapproved checks stay pending.
+
+| Scope | Status | Evidence / blocker |
+| --- | --- | --- |
+| Offline staging checklist on a named private HTTPS host (synthetic data, persistent mounts, providers disabled, zero external effects) | BLOCKED | `operator-edge-check.mjs` requires an explicit HTTPS origin matching `stagingOrigin` (validates `https://…staging…`, no port, no credentials). No approved hostname has been named. The script correctly reports `BLOCKED: staging hostname or read-only response was invalid.` when `ACF_STAGING_ORIGIN` is unset or invalid. |
+| Authenticated behavior and restart/restore on the approved host | BLOCKED (same missing origin approval) | Signed-out denials and `private, no-store` headers were verified offline against the loopback production server; the hosted edge check remains to run at the approved origin. |
+| One bounded Places query (existing authorized credentials, approved inputs, documented quota, explicit cost cap) | PENDING | Requires separately approved scopes and credentials. |
+| Agreed AI provider request (bounded, cost-capped) | PENDING | Requires separately approved scopes and credentials. |
+| Gmail test (owner-controlled recipient, exact authorized action, reply matching and stop behavior) | PENDING | Requires separately approved scopes and a controlled test. |
+| Website hosting integration (disposable test site only if independently approved) | PENDING | Requires separately approved scopes and a disposable site. |
+| Automated delivery | Disabled | No email transport configured in any rehearsal; follow-up runner disabled in all offline runs. |
+| Cost / remaining limits | Not measured | No live provider call has been made; no cost is attributable. |
+
+Remaining limits: the hosted edge check, the bounded Places query, the
+bounded AI provider request and any Gmail or website hosting integration
+all require Bhushan's separate approval with explicit scopes and cost caps.
