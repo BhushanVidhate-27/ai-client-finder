@@ -12,7 +12,7 @@ describe("anonymous hosted staging gate", () => {
   it("requires explicit staging and rejects other origins and unexpected URL components", async () => {
     for (const candidate of ["https://finder.example.test", "http://finder-staging.example.test",
       "https://user:pass@finder-staging.example.test", origin + "/history", origin + "?q=1",
-      "https://finder-staging.example.test:8443", "https://127.0.0.1",
+      "https://finder-staging.example.test:8443", "https://finder-staging.example.test:443", "https://127.0.0.1",
       "https://finder-staging.example.test\\evil", origin + "/#x"]) {
       const read = vi.fn();
       await expect(verifyStaging(candidate, read)).rejects.toThrow();

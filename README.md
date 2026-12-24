@@ -1,36 +1,48 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# AI Client Finder
 
-## Getting Started
+Single-operator Next.js (App Router) service for campaign discovery, follow-up
+scheduling, deployment reconciliation and website publishing. Nothing is
+deployed automatically; all hosted actions require owner approval.
 
-First, run the development server:
+## Requirements
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+- Node 24 or newer (Node 22 fails the offline preflight)
+- npm with `--legacy-peer-deps` (the lockfile resolves cleanly with it; the
+  default strict peer resolution reports a conflict between `vitest@5` and
+  the root `@types/node` range)
+
+## Setup
+
+```sh
+npm ci --legacy-peer-deps
+npm run build
+npm start
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Development and tests: `npm run dev`, `npm test`, `npm run lint`.
+Type-check after a build: `npx next typegen && npx tsc --noEmit`
+(`next typegen` creates the generated route types that `tsc` needs).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Environment for real runs is listed in `.env.example`; the offline preflight
+(`node scripts/operator-preflight.mjs --offline`) requires **no** runtime
+`.env` files and no live provider settings.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Scripts
 
-## Learn More
+- `scripts/operator-preflight.mjs [--offline]` — offline environment checks
+- `scripts/operator-edge-check.mjs` — hosted staging edge check (needs
+  `ACF_STAGING_ORIGIN` set to an explicit HTTPS staging hostname)
+- `scripts/recovery-bundle.mjs` — paired SQLite + workspace bundle backup/
+  verify/restore
+- `scripts/sqlite-snapshot.mjs` — SQLite-only backup/verify/restore
+- `scripts/pilot-smoke.mjs` — synthetic production pilot rehearsal
 
-To learn more about Next.js, take a look at the following resources:
+## Docs
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- [Operator staging and restart checklist](docs/operator-staging.md) — offline
+  runtime setup, recovery runbook, staging options and approval request
+- [Product Sales pilot](docs/product-sales-pilot.md)
+- [Manual real email send](docs/manual-real-email-send.md)
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+No secrets are stored in this repository; configuration secrets live in the
+operator's secret manager or environment.

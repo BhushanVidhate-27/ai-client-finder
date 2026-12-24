@@ -228,3 +228,81 @@ deployments report local state without advancing their simulated run.
 ### Container option for isolated staging
 
 Build with `docker build -t client-finder-staging .`. Run one replica under the included non-root user, with HTTPS terminated at your approved staging edge. Mount a private persistent volume outside `/app`; make it writable by UID 1000 and create its dedicated `workspaces` directory. Set `DATABASE_PATH=/private/app.sqlite`, `WORKSPACES_ROOT=/private/workspaces`, and configure the app secrets via the host. Start with `ACF_PILOT_OFFLINE=1` to reject provider credentials and enabled transport. Container CI checks strict startup and signed-out denial, not provider access, hosted volume durability or production readiness.
+
+### Offline rehearsal (Prompt 6, local loopback)
+
+Rehearsed on Node 24.24.0 with a single production process (`next start`), a
+temporary private SQLite database and a dedicated empty workspaces directory
+under a private path outside the checkout. All commands used the committed
+scripts; no provider credentials, follow-up runner or email transport were
+enabled, and the machine was offline for provider access.
+
+- `node scripts/operator-preflight.mjs --offline` → `ok: true`, no issues.
+  The preflight enforces Node ≥ 24 by code (runtime Node 24.24.0 was used).
+- Production build under Node 24 succeeded; `next start` booted on loopback.
+- Signed-out behavior on the live server: `GET /history` → `307` to
+  `/login?next=%2Fhistory`; `GET /api/admin/history/campaigns`,
+  `/api/product-sales`, `/api/admin/outreach/followup-status` → `401` with
+  `{"error":"Unauthorized"}`; every response carried
+  `Cache-Control: private, no-store`.
+- Sign-in with synthetic operator credentials → `200`; signed-in
+  `/api/admin/history/campaigns` → `200` with
+  `private, no-store`.
+- Controlled restart: after stopping and restarting the process with the
+  same two mounts, the persisted SQLite row (admin login limiter) and all
+  guards were unchanged, and sign-in still worked.
+- Paired recovery bundle: `recovery-bundle.mjs backup` → `verify` →
+  `restore` into fresh paths all returned `ok: true`; the restored copy was
+  started on another port with the restored paths, kept the
+  signed-out denials and cache-control headers, and accepted the same sign-in.
+- HTTPS origin gate (`operator-edge-check.mjs` `stagingOrigin`): now also
+  rejects an explicit port such as `:443` (a regression test was added for
+  it). Hosted edge checks remain **blocked** until an approved HTTPS
+  staging hostname is named.
+
+### Staging options, proposed configuration and expected costs
+
+Compare against these criteria: single web process; Node 24; private
+SQLite volume; dedicated `workspaces` directory; no symlinks; HTTPS at an
+approved access-control edge; backup via the recovery bundle; secret
+management outside the app; zero accidental live provider access in the
+offline pass.
+
+| Option | Persistent mounts | Node 24 | Access controls | Expected cost |
+| --- | --- | --- | --- | --- |
+| Current machine (offline only) | home directory paths | already installed | loopback only | $0 |
+| One VM on Oracle Cloud Always Free (ARM) | two private volumes (DB + workspaces) | install Node 24 | approved access-control proxy | ~$0 (within Always Free) |
+| One small VPS (Hetzner CX22 ≈ €4.40/mo, DigitalOcean droplet ≈ $6/mo) | two persistent volumes | install Node 24 | SSH + approved proxy | ~€5.28/mo–$6/mo |
+| Managed container (Fly.io free allowance, Render free tier) | usually no private mounts | Node 24 image | provider isolation | $0 in free tier, but volume/cost limits |
+
+**Proposed configuration (to be approved before any hosting):** one small
+VPS (Hetzner CX22-class) or the Oracle Always Free VM, one container replica
+under the included non-root user, HTTPS terminated at a named
+`https://<something>-staging.<domain>` host with an approved access-control
+proxy, two private volumes (SQLite at `/private/app.sqlite`,
+`WORKSPACES_ROOT=/private/workspaces`), backup on a separate encrypted
+volume, secrets in the host secret manager. The exact host, domain and volume
+sizes remain to be chosen by Bhushan before provisioning.
+
+### Rollback procedure
+
+1. Keep the last verified recovery bundle (for example
+   `$REH/backup/pilot-1`) and its verification output.
+2. Stop the staging instance first.
+3. Restore into a fresh path:
+   `node scripts/recovery-bundle.mjs restore <bundle> <fresh-root>`
+4. Start the instance with `DATABASE_PATH` pointing at the restored
+   `app.sqlite` and `WORKSPACES_ROOT` at the restored `workspaces`
+   directory.
+5. Verify sign-in, signed-out denials and the previously persisted state.
+Never restore over a running instance, and never use an unverified backup.
+
+### Approval request
+
+Bhushan to approve a **named HTTPS staging hostname** (for example
+`https://finder-staging.example.test`) before any hosted action: then run
+`ACF_STAGING_ORIGIN=https://finder-staging.example.test node
+scripts/operator-edge-check.mjs`, enable the follow-up runner with its
+bearer secret, and test one bounded Places query and the agreed AI
+provider request with explicit cost caps. No hosted action has been
+performed; all rehearsals above were loopback and local only.

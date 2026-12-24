@@ -8,6 +8,9 @@ export function stagingOrigin(raw) {
     throw new Error("Use an explicit HTTPS staging hostname.");
   }
   const url = new URL(raw);
+  if (/^https:\/\/[^/?#]*:/.test(raw)) {
+    throw new Error("Use an explicit HTTPS staging hostname without a port.");
+  }
   const labels = url.hostname.split(".");
   const validHost = labels.length >= 2 && labels.every(label =>
     /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
