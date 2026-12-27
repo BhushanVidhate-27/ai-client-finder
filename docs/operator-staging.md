@@ -46,9 +46,12 @@ In a clean checkout **without any `.env` files**, build the app and then run
 `node scripts/pilot-smoke.mjs`. It starts the built production server on
 loopback with a new temporary database and synthetic Places responses, then
 stops it, backs up and verifies both data paths, restores into new paths, then starts the restored copy. It checks review, offer
-revision, deduplicated drafts, lead-wide suppression, durable outreach stop
-and private preview access. It also asserts that no send or deployment was
-recorded. The command is part of regression CI. This is a local HTTP
+revision, deduplicated drafts, lead-wide suppression, durable outreach stop,
+synthetic payment/refund and opportunity stage updates, and private preview
+access. It also asserts that no send was recorded and that the only
+deployment record is the Website Rebuild hold that is adopted from a mocked
+Vercel ready receipt; the forged observation is rejected. The command is part
+of regression CI. This is a local HTTP
 rehearsal, not confirmation of real Places, hosted storage, email or hosting.
 
 ### Verify lead-level outreach stops
@@ -326,3 +329,43 @@ scopes may run; all unapproved checks stay pending.
 Remaining limits: the hosted edge check, the bounded Places query, the
 bounded AI provider request and any Gmail or website hosting integration
 all require Bhushan's separate approval with explicit scopes and cost caps.
+
+### Reproducible staging launch configuration
+
+One process, Node 24 (or the existing Dockerfile), private persistent SQLite
+database and dedicated workspaces directory. Commands below assume the paths
+`/private/client-finder/app.sqlite`, `/private/client-finder/workspaces` and
+`/private/client-finder/backup` (replace with the operator's actual private
+paths; the database and sidecars must not exist yet).
+
+```sh
+# 1. Prepare the private directories (backup/ may be pre-created)
+mkdir -p /private/client-finder/workspaces /private/client-finder/backup
+# 2. Offline preflight with the server environment (no .env, no live provider settings)
+env ADMIN_USERNAME='<operator>' ADMIN_PASSWORD='<password>' \
+  SESSION_SECRET='<random >= 32 bytes>' \
+  DATABASE_PATH=/private/client-finder/app.sqlite \
+  WORKSPACES_ROOT=/private/client-finder/workspaces \
+  node scripts/operator-preflight.mjs --offline
+# 3. Install, build and start (Node 24)
+npm ci --legacy-peer-deps
+npm run build
+env ADMIN_USERNAME='<operator>' ADMIN_PASSWORD='<password>' \
+  SESSION_SECRET='<random >= 32 bytes>' \
+  DATABASE_PATH=/private/client-finder/app.sqlite \
+  WORKSPACES_ROOT=/private/client-finder/workspaces \
+  node node_modules/next/dist/bin/next start
+# 4. HTTPS edge check (only with the approved origin, e.g.
+#    ACF_STAGING_ORIGIN=https://finder-staging.example.test)
+node scripts/operator-edge-check.mjs
+# 5. Backup/verify/restore with all app and worker writes stopped
+node scripts/recovery-bundle.mjs backup /private/client-finder/app.sqlite /private/client-finder/workspaces /private/client-finder/backup/pilot
+node scripts/recovery-bundle.mjs verify /private/client-finder/backup/pilot
+node scripts/recovery-bundle.mjs restore /private/client-finder/backup/pilot /private/client-finder/restore/pilot
+```
+
+Docker alternative: `docker build -t client-finder-staging .`, run one replica
+under the included non-root user, mount a private persistent volume outside
+`/app`, create its dedicated `workspaces` directory, set
+`DATABASE_PATH=/private/app.sqlite`, `WORKSPACES_ROOT=/private/workspaces`,
+and start with `ACF_PILOT_OFFLINE=1`.

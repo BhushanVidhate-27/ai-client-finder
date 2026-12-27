@@ -16,6 +16,13 @@ globalThis.fetch = async (input, options) => {
   const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
   const method = options?.method ?? input?.method ?? "GET";
   if (url.origin === process.env.PILOT_SMOKE_ORIGIN) return originalFetch(input, options);
+  if (process.env.PILOT_SMOKE_VERCEL_MOCK === "1" &&
+      url.origin === "https://api.vercel.com" &&
+      method === "GET" &&
+      /^\/v13\/deployments\/[^/]+$/.test(url.pathname)) {
+    appendFileSync(process.env.PILOT_SMOKE_FETCH_LOG, "mock vercel status\n");
+    return Response.json({ id: decodeURIComponent(url.pathname.split("/").pop()), readyState: "READY", url: "fixture.example.test" });
+  }
   if (url.href === "https://places.googleapis.com/v1/places:searchText" && method === "POST") {
     const request = JSON.parse(options.body);
     if (typeof request.textQuery !== "string" || !request.textQuery.endsWith(" in Synthetic Fixture City") ||

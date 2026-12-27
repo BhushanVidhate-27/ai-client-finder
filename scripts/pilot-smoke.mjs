@@ -57,7 +57,8 @@ async function start(root, database, workspaces, fetchLog) {
       NEXT_TELEMETRY_DISABLED: "1", DATABASE_PATH: database, WORKSPACES_ROOT: workspaces,
       ADMIN_USERNAME: username, ADMIN_PASSWORD: password, SESSION_SECRET: "synthetic-pilot-session-not-a-secret-32",
       GOOGLE_MAPS_API_KEY: "synthetic-pilot-smoke-key", GOOGLE_PLACES_MAX_PAGES: "1",
-      PILOT_SMOKE_ORIGIN: origin, PILOT_SMOKE_FETCH_LOG: fetchLog,
+      VERCEL_TOKEN: "synthetic-pilot-vercel-token", PILOT_SMOKE_ORIGIN: origin, PILOT_SMOKE_FETCH_LOG: fetchLog,
+      PILOT_SMOKE_VERCEL_MOCK: "1",
     },
   });
   let ready = "";
@@ -186,6 +187,23 @@ async function main() {
       mode: "printer_dealer" }), 200, "Save separate review for the same business");
     assert.equal(partner.draft.leadId, leadId);
 
+    // Print Fast workflow extras: advance the first draft's opportunity stage
+    // and record a synthetic payment plus refund (no real money moves).
+    const staged = await json(await post({ action: "set_stage", draftId: first.draft.id,
+      stage: "Conversation" }), 200, "Advance first draft stage");
+    const firstStage = staged.pipeline.opportunities.find(o => o.draftId === first.draft.id)?.stage;
+    assert.equal(firstStage, "Conversation", "Stage update persisted");
+    const payment = await json(await post({ action: "record_transaction", draftId: first.draft.id,
+      reference: "synthetic-pilot-txn-1", kind: "payment", amountMinor: 1250, currency: "INR" }),
+      200, "Record synthetic payment");
+    assert.equal(payment.transaction.reference, "synthetic-pilot-txn-1");
+    assert.equal(payment.transaction.kind, "payment");
+    const refund = await json(await post({ action: "record_transaction", draftId: first.draft.id,
+      reference: "synthetic-pilot-txn-2", kind: "refund", amountMinor: 500, currency: "INR" }),
+      200, "Record synthetic refund");
+    assert.equal(refund.transaction.reference, "synthetic-pilot-txn-2");
+    assert.equal(refund.transaction.kind, "refund");
+
     const history = `/api/admin/history/leads/${encodeURIComponent(leadId)}`;
     const stopped = await json(await api.request(history + "/stop-outreach", { body: {} }), 200, "Persist outreach stop");
     assert.equal(stopped.stop.reason, "cancelled");
@@ -249,18 +267,54 @@ async function main() {
     assert(html.includes("Synthetic Pilot Preview") && html.includes("rgb(12, 34, 56)") &&
       html.includes("document.body.dataset.fixture"));
 
+    // Website Rebuild deployment hold -> verified ready adoption through the
+    // mocked Vercel provider receipt. The status route issues a short-lived
+    // signed observation; a forged observation must not settle the record.
+    const deploymentId = "pilot-fixture-deployment";
+    const seedDb = new DatabaseSync(restoredDatabase);
+    try {
+      seedDb.prepare(`INSERT INTO deployments
+        (id, website_project_id, lead_id, website_version_id, version, provider, status,
+         provider_deployment_id, job_id, artifact_hash, failure_reason, metadata_json, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 1, 'vercel', 'uploading', 'vercel-fixture-run', NULL, 'fixture-hash', NULL,
+        '{"submissionAttempted":1,"reviewRequired":true,"providerRef":"fixture-project"}',
+        '2026-12-22T00:00:00Z', '2026-12-22T00:00:00Z')`).run(
+        deploymentId, "pilot-fixture-version", rebuild.leadId, "pilot-fixture-version");
+    } finally { seedDb.close(); }
+    const deploymentStatusUrl = `/api/admin/website-projects/${encodeURIComponent(rebuild.leadId)}/deployments/${deploymentId}/status`;
+    const status = await json(await api.request(deploymentStatusUrl), 200,
+      "Mocked Vercel provider status for the held deployment");
+    assert.equal(status.providerCheck, "matched");
+    assert.equal(status.providerStatus, "ready");
+    assert.equal(status.providerUrl, "https://fixture.example.test");
+    assert.equal(typeof status.observationToken, "string");
+    assert.equal(typeof status.observationSignature, "string");
+    const forgedReconcile = await api.request(deploymentStatusUrl.replace("/status", "/reconcile"), {
+      body: { action: "adopt", observationToken: "forged-token", observationSignature: "forged-signature" },
+    });
+    assert.equal(forgedReconcile.status, 409, "A forged observation must not settle the deployment");
+    const adopted = await json(await api.request(deploymentStatusUrl.replace("/status", "/reconcile"), {
+      body: { action: "adopt", observationToken: status.observationToken,
+        observationSignature: status.observationSignature },
+    }), 200, "Adopt verified deployment result from the signed receipt");
+    assert.equal(adopted.status, "ready");
+    assert.equal(adopted.deploymentUrl, "https://fixture.example.test");
+    assert.equal(adopted.confirmationRequired, false);
+
     await stop(instance.child);
     const db = new DatabaseSync(restoredDatabase, { readOnly: true });
     try {
       assert.equal(db.prepare("SELECT COUNT(*) AS n FROM outreach_sends").get().n, 0);
-      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM deployments").get().n, 0);
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM deployments").get().n, 1);
+      assert.equal(db.prepare("SELECT status, deployment_url FROM deployments WHERE id = 'pilot-fixture-deployment'").get().status, "ready");
       assert.equal(db.prepare("SELECT COUNT(*) AS n FROM leads").get().n, 2);
       assert.equal(db.prepare("SELECT lead_id FROM website_versions WHERE id = ?").get("pilot-fixture-version").lead_id, rebuild.leadId);
       assert.equal(db.prepare("SELECT reason FROM outreach_sequence_stops WHERE lead_id = ?").get(leadId).reason, "cancelled");
     } finally { db.close(); }
-    assert.equal(readFileSync(fetchLog, "utf8"), "mock places\nmock places\nmock rebuild places\n",
-      "Only the expected two synthetic Places calls are allowed");
-    console.log("Synthetic pilot passed: separate Print Fast drafts and Website Rebuild history/preview, fail-closed missing AI, verified backup restored into fresh storage, zero sends or deployments.");
+    assert.equal(readFileSync(fetchLog, "utf8"),
+      "mock places\nmock places\nmock rebuild places\nmock vercel status\n",
+      "Only the expected synthetic Places and Vercel status requests are allowed");
+    console.log("Synthetic pilot passed: separate Print Fast drafts and Website Rebuild history/preview, stage and transaction updates, deployment hold adopted from a signed mocked receipt, fail-closed missing AI, verified backup restored into fresh storage, zero sends or deployments.");
   } finally {
     if (instance?.child) await stop(instance.child);
     rmSync(root, { recursive: true, force: true });

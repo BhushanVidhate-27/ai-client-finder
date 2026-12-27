@@ -22,7 +22,7 @@ Choose **Create a reusable offer** on Product Sales to save a label, search nich
 
 For a new direct Print Fast pilot draft, **Copy with public pilot link** optionally includes the public home page in the clipboard text. **Copy draft** still omits it. No files, private links, or messages are sent; partner drafts and unrelated offers do not get the link.
 
-The synthetic production rehearsal exercises two separate leads: Print Fast draft/review and Website Rebuild campaign history with an existing preview fixture. It verifies missing AI does not silently qualify a lead, and neither flow causes sends or deployments. It does not call live providers or prove live website generation.
+The synthetic production rehearsal exercises two separate leads: Print Fast draft/review (with stage and transaction updates) and Website Rebuild campaign history with an existing preview fixture and a deployment hold adopted from a mocked Vercel ready receipt. It verifies missing AI does not silently qualify a lead, records no sends, and calls no live providers. It does not prove live website generation.
 
 ### Direct Counter walkthrough
 
