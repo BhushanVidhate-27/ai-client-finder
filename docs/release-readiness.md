@@ -37,7 +37,7 @@ Release code head: `03b5e7a` (this document is the final commit on the branch).
 | `node scripts/operator-preflight.mjs --offline` | `ok: true`, no issues, no live provider settings |
 | `node scripts/pilot-smoke.mjs` | passed; new assertions for stage, transaction, mocked Vercel status, forged rejection and adopted deployment; zero sends and exactly one adopted deployment |
 
-Offline evidence: signed-out denials, `private, no-store` cache-control, sign-in, controlled restart, recovery-bundle backup/verify/restore, and the loopback production server were all exercised locally. CI: the `Regression checks` workflow was dispatched for ref `ff8906c` on branch `sprint/prompt-8-release-readiness`; that run completed with conclusion `success` (pushes to sprint branches do not trigger the workflow because it only listens for `pull_request` and `workflow_dispatch`).
+Offline evidence: signed-out denials, `private, no-store` cache-control, sign-in, controlled restart, recovery-bundle backup/verify/restore, and the loopback production server were all exercised locally. CI: the `Regression checks` workflow was dispatched for ref `ff8906c` on branch `sprint/prompt-8-release-readiness`; that run completed with conclusion `success`. The same workflow was dispatched for ref `1364e15` on branch `sprint/prompt-9-hosted-validation`; that run also completed with conclusion `success` (pushes to sprint branches do not trigger the workflow because it only listens for `pull_request` and `workflow_dispatch`).
 
 ## Security audit (targeted checks; subagent audit could not run because the model provider quota was exhausted, so this section lists the checks performed)
 
