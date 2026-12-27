@@ -1,9 +1,7 @@
 import type { QualifiedLead } from "@/lib/lead-qualification";
 import type { ContactDiscovery } from "@/lib/contact-discovery";
 import { JobStoppedError } from "@/lib/jobs/controller";
-
-const GEMINI_URL =
-  "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent";
+import { callGemini } from "@/lib/gemini";
 
 const MAX_ITEMS_PER_ARRAY = 10;
 const MAX_FIELD_LENGTH = 500;
@@ -24,10 +22,6 @@ export interface WebsiteResearch {
   unknowns: string[];
   sources: string[];
 }
-
-type GeminiResponse = {
-  candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-};
 
 type ModelResearch = {
   businessSummary?: unknown;
@@ -200,27 +194,10 @@ export async function researchLead(
   }
 
   try {
-    const response = await fetch(GEMINI_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: buildPrompt(lead, contact) }] }],
-        generationConfig: {
-          responseMimeType: "application/json",
-          responseSchema: researchSchema,
-          temperature: 0.4,
-        },
-      }),
-      signal: AbortSignal.timeout(30 * 1000),
+    const parsed = await callGemini(buildPrompt(lead, contact), researchSchema, {
+      temperature: 0.4, totalTimeoutMs: 30_000,
     });
-    if (!response.ok) throw new Error(`Gemini returned ${response.status}.`);
-
-    const data: GeminiResponse = await response.json();
-    const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!text) throw new Error("Gemini returned no research data.");
-
-    const parsed: unknown = JSON.parse(text);
-    if (!parsed || typeof parsed !== "object") {
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       throw new Error("Gemini returned an invalid research response.");
     }
 
@@ -229,14 +206,21 @@ export async function researchLead(
       throw new Error("Gemini returned an incomplete research response.");
     }
 
+    // Clamp citations to URLs that were actually supplied as evidence. A model
+    // may hallucinate a source even when the prompt explicitly forbids it.
+    const providedSources = new Set([
+      lead.googleMapsUrl, lead.websiteUrl, contact?.emailSourceUrl, contact?.phoneSourceUrl,
+    ].filter((value): value is string => typeof value === "string" && value.length > 0));
+    research.sources = [...new Set(research.sources.filter(source => providedSources.has(source)))];
+
     return {
       placeId: lead.placeId,
       status: "complete" as const,
       websiteResearch: research,
       errorMessage: null,
     };
-  } catch (error) {
-    console.error("[lead-research] Gemini research failed:", error);
+  } catch {
+    console.error("[lead-research] Gemini research failed.");
     return failed(lead.placeId, "Research is temporarily unavailable.");
   }
 }

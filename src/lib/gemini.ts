@@ -12,6 +12,8 @@ type GeminiResponse = {
 
 export interface GeminiOptions {
   temperature?: number;
+  maxOutputTokens?: number;
+  totalTimeoutMs?: number;
 }
 
 export async function callGemini(
@@ -21,9 +23,20 @@ export async function callGemini(
 ): Promise<unknown> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("Gemini API key is not configured.");
+  if (options?.maxOutputTokens !== undefined &&
+      (!Number.isInteger(options.maxOutputTokens) || options.maxOutputTokens < 1 || options.maxOutputTokens > 65536)) {
+    throw new Error("Invalid Gemini max output tokens.");
+  }
 
+  if (options?.totalTimeoutMs !== undefined &&
+      (!Number.isInteger(options.totalTimeoutMs) || options.totalTimeoutMs < 1 || options.totalTimeoutMs > GEMINI_TIMEOUT_MS)) {
+    throw new Error("Invalid Gemini total timeout.");
+  }
+  const deadline = options?.totalTimeoutMs === undefined ? null : Date.now() + options.totalTimeoutMs;
   let lastError: unknown;
   for (const model of geminiModels()) {
+    const remaining = deadline === null ? GEMINI_TIMEOUT_MS : deadline - Date.now();
+    if (remaining <= 0) throw new Error("Gemini total timeout exceeded.");
     try {
   const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: "POST",
@@ -33,12 +46,15 @@ export async function callGemini(
       generationConfig: {
         responseMimeType: "application/json",
         responseSchema: schema,
+        ...(options?.maxOutputTokens !== undefined && {
+          maxOutputTokens: options.maxOutputTokens,
+        }),
         ...(options?.temperature !== undefined && {
           temperature: options.temperature,
         }),
       },
     }),
-    signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
+    signal: AbortSignal.timeout(Math.min(GEMINI_TIMEOUT_MS, remaining)),
   });
   if (!response.ok) {
     console.error("[gemini] upstream error:", response.status);

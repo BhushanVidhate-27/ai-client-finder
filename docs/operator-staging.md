@@ -402,18 +402,20 @@ environment or production data):
   follow-up runner, hosting provider credentials, or automated delivery may
   be configured in this pass.
 
-Exact launch (mount the host `/private` directory at `/private`):
+Exact launch (mount only the dedicated staging data directory):
 
 ```sh
 # 1. Create the private storage outside any checkout
-sudo mkdir -p /private/client-finder/workspaces /private/client-finder/backup
+# Own only the dedicated staging directory, not /private itself.
+sudo install -d -o 1000 -g 1000 -m 0700 /private/client-finder
+sudo install -d -o 1000 -g 1000 -m 0700 /private/client-finder/workspaces /private/client-finder/backup
 # 2. Generate synthetic secrets
 ADMIN_PASSWORD="$(openssl rand -base64 24)"
 SESSION_SECRET="$(openssl rand -base64 48)"
 # 3. Build the container image (Node 24)
 docker build -t client-finder-staging .
-# 4. Run one replica with the private volume mounted at /private
-docker run -d --name acf-staging -v /private:/private \
+# 4. Mount only this isolated staging directory, not other /private data.
+docker run -d --name acf-staging -v /private/client-finder:/private/client-finder \
   -e ADMIN_USERNAME='synthetic-operator' \
   -e ADMIN_PASSWORD="$ADMIN_PASSWORD" \
   -e SESSION_SECRET="$SESSION_SECRET" \
@@ -426,3 +428,39 @@ docker run -d --name acf-staging -v /private:/private \
 The offline preflight must pass with this environment before the container
 starts (`node scripts/operator-preflight.mjs --offline`), and the hosted
 edge check can only run after a named HTTPS staging origin is approved.
+
+
+### One-shot provider connectivity checks (operator-only)
+
+Run these from a separate exact candidate checkout with no production data.
+The default command performs no network access and prints only booleans:
+
+```sh
+node scripts/operator-provider-check.mjs --status
+```
+
+Before the Places or Gemini probes, confirm the selected account and model
+have sufficient remaining free quota in their dashboards; set quota limits
+where supported and use isolated, least-privileged authorized credentials.
+A confirmation variable is an operator assertion, not a provider billing
+guarantee. Do not proceed when cost or entitlement is uncertain. A Places
+probe uses the app's Enterprise-triggering field mask (including website,
+phone and rating), one page, and requests one result; it prints only the
+count and whether the configured cap limited coverage. Use the credential
+in a private shell environment, not Git, chat, or terminal history.
+
+```sh
+# Only after verifying remaining free Text Search Enterprise allowance.
+ACF_PROBE_CONFIRM_FREE_PLACES=YES GOOGLE_PLACES_MAX_PAGES=1 node scripts/operator-provider-check.mjs --places
+
+# Set GEMINI_MODEL to a specific model with confirmed free quota; unset
+# GEMINI_FALLBACK_MODELS first. The prompt is synthetic, max output 128 tokens.
+ACF_PROBE_CONFIRM_FREE_GEMINI=YES node scripts/operator-provider-check.mjs --gemini
+```
+
+These are one-request adapter connectivity probes, not production workflow
+verification. Neither creates leads, sends email, deploys websites, nor
+writes data; failures are not automatically retried. Do not run them with
+ACF_PILOT_OFFLINE=1. Gmail/reply delivery and disposable hosting remain
+separate operator-approved tests; no external side effects are authorized
+by the connectivity script.
