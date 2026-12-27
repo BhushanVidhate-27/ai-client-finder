@@ -369,3 +369,60 @@ under the included non-root user, mount a private persistent volume outside
 `/app`, create its dedicated `workspaces` directory, set
 `DATABASE_PATH=/private/app.sqlite`, `WORKSPACES_ROOT=/private/workspaces`,
 and start with `ACF_PILOT_OFFLINE=1`.
+
+### Prompt 9 — isolated free-first staging instance (prepared; hosted validation BLOCKED)
+
+No staging host has been provisioned and no hosted action has been executed.
+The exact free-first setup is prepared here; it becomes runnable only after
+Bhushan approves a named HTTPS staging origin.
+
+Target choice (free-first): one Oracle Cloud Always Free VM (ARM) with a
+single Docker container replica, using the existing `Dockerfile`
+(`docker build -t client-finder-staging .` and one `docker run`). Alternatives
+are a current machine (loopback only, not hosted) or a paid VPS; a paid VPS
+is not free-first. The app is single-process by design; "one replica" means
+exactly one web process.
+
+Isolation requirements (all mandatory; none are met by reusing Mapple's
+environment or production data):
+
+- Node 24 (the `node:24-bookworm-slim` images provide it).
+- One web process; HTTPS terminated at an approved access-control proxy.
+- Persistent private SQLite at `DATABASE_PATH=/private/client-finder/app.sqlite`
+  and dedicated `WORKSPACES_ROOT=/private/client-finder/workspaces`, both
+  outside the checkout, on a private volume; no symlinks; the database and
+  its sidecars must not exist yet.
+- Strong synthetic admin credentials, generated fresh for the staging
+  instance (never reuse production credentials): `ADMIN_USERNAME` is a
+  fixed synthetic operator name, `ADMIN_PASSWORD` comes from
+  `openssl rand -base64 24`, and `SESSION_SECRET` from
+  `openssl rand -base64 48` (at least 32 bytes).
+- Start with `ACF_PILOT_OFFLINE=1` so the preflight rejects live provider
+  credentials and enabled transport. No Google Places, Gemini, Gmail/Resend,
+  follow-up runner, hosting provider credentials, or automated delivery may
+  be configured in this pass.
+
+Exact launch (mount the host `/private` directory at `/private`):
+
+```sh
+# 1. Create the private storage outside any checkout
+sudo mkdir -p /private/client-finder/workspaces /private/client-finder/backup
+# 2. Generate synthetic secrets
+ADMIN_PASSWORD="$(openssl rand -base64 24)"
+SESSION_SECRET="$(openssl rand -base64 48)"
+# 3. Build the container image (Node 24)
+docker build -t client-finder-staging .
+# 4. Run one replica with the private volume mounted at /private
+docker run -d --name acf-staging -v /private:/private \
+  -e ADMIN_USERNAME='synthetic-operator' \
+  -e ADMIN_PASSWORD="$ADMIN_PASSWORD" \
+  -e SESSION_SECRET="$SESSION_SECRET" \
+  -e DATABASE_PATH=/private/client-finder/app.sqlite \
+  -e WORKSPACES_ROOT=/private/client-finder/workspaces \
+  -e ACF_PILOT_OFFLINE=1 \
+  client-finder-staging
+```
+
+The offline preflight must pass with this environment before the container
+starts (`node scripts/operator-preflight.mjs --offline`), and the hosted
+edge check can only run after a named HTTPS staging origin is approved.

@@ -1,7 +1,7 @@
 # Release readiness — AI Client Finder
 
-Branch: `sprint/prompt-8-release-readiness`
-Release code head: `de878c6` (this document is the final commit on the branch).
+Branch: `sprint/prompt-9-hosted-validation`
+Release code head: `03b5e7a` (this document is the final commit on the branch).
 
 ## Exact commit chain
 
@@ -10,7 +10,9 @@ Release code head: `de878c6` (this document is the final commit on the branch).
 - `e392191` — fix: enforce no-store on history and status handlers with signed-session regression tests
 - `24a85ac` — docs: record Prompt 7 staging validation scope and blockers
 - `de878c6` — feat: extend synthetic pilot with stage updates, transactions and deployment receipt adoption
-- (this commit) — docs: release readiness record
+- `ff8906c` — docs: add release readiness record (Prompt 8)
+- `03b5e7a` — fix: correct synthetic pilot summary message
+- (this commit) — docs: prepare Prompt 9 staging instance and update release readiness
 
 ## Completed fixes in this release
 
@@ -19,6 +21,8 @@ Release code head: `de878c6` (this document is the final commit on the branch).
 - Prompt 6: README rewritten for project-specific setup; operator-staging.md gained the offline rehearsal evidence, a reproducible staging launch configuration, staging options/costs comparison, rollback procedure and approval request.
 - Prompt 7: scope record for the staging validation (hosted checks blocked pending approval).
 - Prompt 8 pilot extensions (`scripts/pilot-smoke.mjs`): Print Fast now also advances an opportunity stage and records a synthetic payment + refund; Website Rebuild now seeds a held deployment, runs the read-only provider status (mocked Vercel ready receipt), rejects a forged reconcile observation (409), and adopts the verified result through the signed receipt (record settles to `ready` with the published URL). The pilot still records zero sends and no real provider calls.
+- Prompt 9: corrected the `scripts/pilot-smoke.mjs` summary message, which still said "zero sends or deployments"; the pilot records zero sends and exactly one adopted deployment.
+- Prompt 9 inspection (this sprint): security-sensitive diff review found no new code defects. CSRF is enforced by the proxy for non-GET `/api/*` (same-origin `Origin` required) with per-route `isSameOriginRequest` mirrors for login, product-sales, stop-outreach, campaign reconcile, deployment reconcile and send-test; cache headers remain `private, no-store` via the proxy on matched paths and handler-level `no-store` on dot-path preview and explicit data routes; no route returns environment secrets (admin credentials are compared via SHA-256 digests with timing-safe equality); tenant/access controls keep per-route auth plus id/lead ownership checks; receipt signatures remain HMAC over the exact receipt bytes with constant-time comparison, 60 s TTL, and record-version (updatedAt) CAS; recovery scripts are unchanged in this sprint. Dependencies are unchanged (no `package.json` changes in this sprint).
 
 ## Verification loop (offline, final committed tree)
 
@@ -31,11 +35,13 @@ Release code head: `de878c6` (this document is the final commit on the branch).
 | `npm test` | 886/886 (60 files) |
 | `npm run build` | ok |
 | `node scripts/operator-preflight.mjs --offline` | `ok: true`, no issues, no live provider settings |
-| `node scripts/pilot-smoke.mjs` | passed; new assertions for stage, transaction, mocked Vercel status, forged rejection and adopted deployment; zero sends |
+| `node scripts/pilot-smoke.mjs` | passed; new assertions for stage, transaction, mocked Vercel status, forged rejection and adopted deployment; zero sends and exactly one adopted deployment |
 
-Offline evidence: signed-out denials, `private, no-store` cache-control, sign-in, controlled restart, recovery-bundle backup/verify/restore, and the loopback production server were all exercised locally.
+Offline evidence: signed-out denials, `private, no-store` cache-control, sign-in, controlled restart, recovery-bundle backup/verify/restore, and the loopback production server were all exercised locally. CI: the `Regression checks` workflow was dispatched for ref `ff8906c` on branch `sprint/prompt-8-release-readiness`; that run completed with conclusion `success` (pushes to sprint branches do not trigger the workflow because it only listens for `pull_request` and `workflow_dispatch`).
 
-Security audit: performed via targeted greps and the existing test suite (the subagent-based audit could not run because the model provider quota was exhausted; no findings were inferred from unavailable subagent reports). Proxy `src/proxy.ts` stamps `private, no-store` on matched responses; mutating API routes require auth (cookie session) and the proxy requires same-origin `Origin` for non-GET `/api/*`; no route returns env secrets; preview routes enforce workspace path safety and `private, no-store`; the signed observation receipt flow is covered by tests including forgery/expiry/foreign-deployment rejection.
+## Security audit (targeted checks; subagent audit could not run because the model provider quota was exhausted, so this section lists the checks performed)
+
+Proxy `src/proxy.ts` stamps `private, no-store` on matched responses; mutating API routes require auth (cookie session) and the proxy requires same-origin `Origin` for non-GET `/api/*`; no route returns env secrets; preview routes enforce workspace path safety and `private, no-store`; the signed observation receipt flow is covered by tests including forgery/expiry/foreign-deployment rejection.
 
 ## Go/no-go matrix
 
@@ -45,24 +51,28 @@ Security audit: performed via targeted greps and the existing test suite (the su
 | Signed-receipt forgery/expiry/foreign rejection | GO (tests present; pilot asserts forged reconcile → 409) |
 | Auth + no-store regression (history, preview assets, status routes) | GO (tests present) |
 | Restart persistence and recovery bundle | GO (pilot + recovery bundle verified) |
-| Hosted edge check at an approved HTTPS origin | BLOCKED (no approved hostname yet) |
+| Isolated staging instance (Node 24, one replica, private SQLite + workspaces, strong synthetic admin credentials, HTTPS at approved edge, ACF_PILOT_OFFLINE=1) | BLOCKED (no host approved; setup prepared in `docs/operator-staging.md`) |
+| Hosted edge check at an approved HTTPS origin | BLOCKED (no approved origin) |
+| Authenticated browser journeys (sign-in, lead discovery, qualification, offer, drafts, sales stages, payment/refund ledger, website preview, held deployment recovery, anonymous denial, no-store headers, restart persistence, recovery backup/verify/restore) | BLOCKED (requires approved host) |
 | One bounded Places query (live) | BLOCKED (needs separate approval) |
 | One bounded AI provider request (live) | BLOCKED (needs separate approval) |
-| Owner-controlled Gmail/Resend verification | BLOCKED (needs separate approval) |
+| Owner-controlled Gmail/Resend delivery/reply/opt-out cycle | BLOCKED (needs separate approval) |
 | One disposable website hosting test | BLOCKED (needs separate approval) |
 | Automated delivery | Disabled (by design; no Resend key in any rehearsal) |
 
-## Staging deployment/recovery procedure
+## Staging instance preparation (Prompt 9)
 
-See `docs/operator-staging.md` — "Reproducible staging launch configuration",
-"Rehearse recovery into fresh paths" and "Rollback procedure". In short:
-private `DATABASE_PATH` and `WORKSPACES_ROOT` outside the checkout; run
-`node scripts/operator-preflight.mjs --offline` for the offline pass;
-start one production process with Node 24; HTTPS terminated at the approved
-edge; back up with `node scripts/recovery-bundle.mjs backup …`,
-`verify`, and `restore` into fresh paths with all writes stopped.
+No host is approved. The free-first target is one Oracle Cloud Always Free VM
+(ARM) with a single Docker container replica using the existing
+`Dockerfile`. The isolation requirements (Node 24, one web process, HTTPS
+terminated at an approved access-control proxy, private SQLite outside the
+checkout, dedicated workspaces directory, strong synthetic admin credentials
+generated fresh, `ACF_PILOT_OFFLINE=1`) and the exact launch commands are
+documented in `docs/operator-staging.md` — "Prompt 9 — isolated free-first
+staging instance (prepared; hosted validation BLOCKED)". Nothing has been
+provisioned and no hosted action has been executed.
 
-## Provider approvals still needed
+## External scopes (A–E) still needed
 
 A. Approved offline-mode hosted edge and authenticated restart/restore (named HTTPS origin).
 B. One bounded Places query (existing authorized credentials, approved inputs, documented quota, explicit cost cap).
@@ -80,9 +90,14 @@ A blank or unapproved scope must remain BLOCKED; nothing here implies approval f
 4. Start the instance with the restored `app.sqlite` and `workspaces`
    paths. Never restore over a running instance.
 
+## Costs
+
+Offline work: $0 (local only). Live provider scopes: not measured; they
+require explicit cost caps and separate approval.
+
 ## Smallest next action
 
-Bhushan to (1) name an approved HTTPS staging hostname so
-`ACF_STAGING_ORIGIN=https://<something>-staging.<domain> node
-scripts/operator-edge-check.mjs` can run, and (2) separately approve the
-live scopes B–E with exact inputs and cost ceilings.
+Bhushan to (1) approve a named HTTPS staging origin (for example
+`https://finder-staging.example.test`) and provision the free-first host
+using the prepared setup in `docs/operator-staging.md`; (2) separately
+approve the live scopes B–E with exact inputs and cost ceilings.
