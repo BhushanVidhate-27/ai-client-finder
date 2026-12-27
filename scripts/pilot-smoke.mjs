@@ -314,7 +314,7 @@ async function main() {
     assert.equal(readFileSync(fetchLog, "utf8"),
       "mock places\nmock places\nmock rebuild places\nmock vercel status\n",
       "Only the expected synthetic Places and Vercel status requests are allowed");
-    console.log("Synthetic pilot passed: separate Print Fast drafts and Website Rebuild history/preview, stage and transaction updates, deployment hold adopted from a signed mocked receipt, fail-closed missing AI, verified backup restored into fresh storage, zero sends or deployments.");
+    console.log("Synthetic pilot passed: separate Print Fast drafts and Website Rebuild history/preview, stage and transaction updates, deployment hold adopted from a signed mocked receipt, fail-closed missing AI, verified backup restored into fresh storage, zero sends and one adopted deployment.");
   } finally {
     if (instance?.child) await stop(instance.child);
     rmSync(root, { recursive: true, force: true });
